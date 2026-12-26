@@ -105,6 +105,8 @@ type Server struct {
 	proxyStore                                       managedproxy.StoreReader // read-only monitor parses
 	monitorTimingMu                                  sync.Mutex
 	monitorTimingLogs                                map[string]monitorTimingLog
+	startupTimingMu                                  sync.Mutex
+	startupTiming                                    *startupTiming // guarded by startupTimingMu
 	mobileConnectMu                                  sync.Mutex
 	audioClients                                     int
 	audioInputClients                                int

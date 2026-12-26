@@ -1,5 +1,98 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The guest's own stage clock.
+#
+# The guest measures itself: it has its own clock, and the host cannot
+# measure a script that runs inside the guest. Every stage is printed as one
+# fixed line the host parses:
+#
+#   CAGE_STAGE <name> delta_ms=<n> total_ms=<n>
+#
+# delta_ms is the time the stage itself took, total_ms the time since the
+# guest's zero point. The two domains (host and guest) are never added
+# together: their epochs differ.
+#
+# The same lines are appended to a file, so the host can read the stages of a
+# step whose output it did not stream. The file is truncated when the
+# guest's zero point is set, so it always describes the most recent run of
+# that step.
+#
+# The helpers never fail the script that uses them. A guest without a usable
+# clock reports nothing instead of reporting a wrong number.
+cage_stage_clock=''
+cage_stage_now_ms() {
+  case "${cage_stage_clock:-}" in
+    realtime)
+      local value="${EPOCHREALTIME:-}"
+      [ -n "${value}" ] || return 1
+      value="${value/,/.}"
+      local whole="${value%%.*}" frac="${value#*.}"
+      case "${whole}" in ''|*[!0-9]*) return 1 ;; esac
+      case "${frac}" in *[!0-9]*) frac="${frac%%[!0-9]*}" ;; esac
+      frac="${frac}000"
+      frac="${frac:0:3}"
+      printf '%s' "$(( 10#${whole} * 1000 + 10#${frac} ))"
+      ;;
+    uptime)
+      local up rest
+      read -r up rest < /proc/uptime || return 1
+      local whole="${up%%.*}" frac="${up#*.}"
+      case "${whole}" in ''|*[!0-9]*) return 1 ;; esac
+      case "${frac}" in *[!0-9]*) frac="${frac%%[!0-9]*}" ;; esac
+      frac="${frac}0"
+      frac="${frac:0:3}"
+      printf '%s' "$(( 10#${whole} * 1000 + 10#${frac} ))"
+      ;;
+    date)
+      # The fallback: the wall clock, read with nanoseconds where the
+      # platform's date supports it.
+      local value
+      value=$(date +%s%N 2>/dev/null) || return 1
+      case "${value}" in
+        *N*|''|*[!0-9]*) return 1 ;;
+      esac
+      printf '%s' "$(( 10#${value} / 1000000 ))"
+      ;;
+    *) return 1 ;;
+  esac
+}
+cage_stage_begin() {
+  cage_stage_file="${HOME:-/tmp}/.cache/guest-stage-${1:-run}.log"
+  if [ -n "${EPOCHREALTIME:-}" ]; then
+    cage_stage_clock='realtime'
+  elif [ -r /proc/uptime ]; then
+    cage_stage_clock='uptime'
+  elif date +%s%N 2>/dev/null | grep -qv N; then
+    cage_stage_clock='date'
+  else
+    # No usable clock: no stage is reported, and none is invented.
+    cage_stage_clock=''
+    return 0
+  fi
+  cage_stage_origin_ms=$(cage_stage_now_ms) || cage_stage_clock=''
+  cage_stage_last_ms="${cage_stage_origin_ms}"
+  mkdir -p "$(dirname "${cage_stage_file}")" 2>/dev/null || true
+  : > "${cage_stage_file}" 2>/dev/null || cage_stage_file=''
+  return 0
+}
+cage_stage() {
+  [ -n "${cage_stage_clock:-}" ] || return 0
+  local name="${1:-}" now delta total line
+  case "${name}" in
+    ''|*[!a-z0-9_]*) return 0 ;;
+  esac
+  now=$(cage_stage_now_ms) || return 0
+  delta=$(( now - cage_stage_last_ms ))
+  total=$(( now - cage_stage_origin_ms ))
+  cage_stage_last_ms="${now}"
+  line="CAGE_STAGE ${name} delta_ms=${delta} total_ms=${total}"
+  printf '%s\n' "${line}"
+  if [ -n "${cage_stage_file:-}" ]; then
+    printf '%s\n' "${line}" >> "${cage_stage_file}" 2>/dev/null || true
+  fi
+  return 0
+}
+cage_stage_begin boot
 missing_tool() {
   echo "Missing $1; this environment may have been created from an older base." >&2
   exit 1
@@ -42,11 +135,13 @@ sudo install -d -o cage-browser -g cage-browser -m 0700 /home/cage-browser/.vnc
 cat "$HOME/.config/workbench/browser-password" | sudo -u cage-browser sh -c 'umask 077; tigervncpasswd -f > "$HOME/.vnc/passwd"'
 sudo systemctl stop browser-session || true
 # Upgrade existing disks in place without changing personal profiles.
+cage_stage firefox
 cage_pin_firefox
 if ! cage_firefox_ready; then
   cage_apt_get update
   cage_install_firefox cage_apt_get
 fi
+cage_stage control_credentials
 # Publish per-VM control credentials for the browser process and SSH owner only.
 sudo env CAGE_DISPLAY_SCALE="${CAGE_DISPLAY_SCALE:-2}" CAGE_WORKSPACE="$PWD" CAGE_USER_HOME="$HOME" python3 - <<'PYCONTROL'
 import json, os, secrets, grp, tempfile
@@ -138,11 +233,15 @@ if ! systemctl is-active --quiet code-editor.service; then
   sudo /usr/local/libexec/editor-migrate
 fi
 sudo systemctl reset-failed code-editor.socket code-editor-forward.service code-editor.service browser-web-viewer.socket 2>/dev/null || true
+cage_stage editor_services
 sudo systemctl start code-editor.socket browser-web-viewer.socket
 # Restored editor tabs can request their original URL as soon as Firefox starts.
+cage_stage browser_services
 sudo systemctl restart browser-display browser-window-manager browser-session
 if [ "${GUEST_THEME:-}" = light ] || [ "${GUEST_THEME:-}" = dark ]; then
   /usr/local/libexec/apply-theme "$GUEST_THEME" || echo 'theme: some preferences not updated' >&2
 fi
+cage_stage wait_services
 sudo python3 /usr/local/lib/wait-services.py
+cage_stage services_ready
 printf 'Services ready. Timezone=%s Locale=%s Browser=%s\n' "$CAGE_TZ" "$CAGE_LOCALE" "$BROWSER_LANG"

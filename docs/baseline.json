@@ -1,0 +1,410 @@
+{
+  "binary_size": {
+    "available": true,
+    "bytes": 86752928,
+    "command": "make cage",
+    "mib": 82.734,
+    "path": "_output/bin/cage"
+  },
+  "cold_start": {
+    "available": false,
+    "pending": "start the environment, then read the 'startup-timing' record in the diagnostics log",
+    "reason": "needs a running guest; the host records the stages in the diagnostics log"
+  },
+  "collected_at": "2026-12-26T20:46:20+0800",
+  "cv_limit": 0.05,
+  "first_screen": {
+    "available": true,
+    "command": "node ui/scripts/first-load-baseline.mjs --static",
+    "entry_points": {
+      "desktop": {
+        "available": true,
+        "file_count": 14,
+        "gzip_bytes": 372483,
+        "gzip_kib": 363.8,
+        "includes_favicon": true,
+        "locale_chunks": 0,
+        "raw_bytes": 1271509,
+        "raw_kib": 1241.7,
+        "resources": [
+          {
+            "gzip": 190067,
+            "path": "assets/views-D-rwuieC.js",
+            "raw": 670820
+          },
+          {
+            "gzip": 67244,
+            "path": "assets/vendor-react-DEU_3fwE.js",
+            "raw": 218382
+          },
+          {
+            "gzip": 47690,
+            "path": "assets/remote-hosts-hnSBp51C.js",
+            "raw": 148907
+          },
+          {
+            "gzip": 15134,
+            "path": "assets/desktop-DlrYrQZt.css",
+            "raw": 79539
+          },
+          {
+            "gzip": 8669,
+            "path": "assets/remote-hosts-Bv7imxhF.css",
+            "raw": 53309
+          },
+          {
+            "gzip": 17726,
+            "path": "assets/paused-session-Df14wzxm.js",
+            "raw": 47080
+          },
+          {
+            "gzip": 5132,
+            "path": "assets/views-BzhDNmbr.css",
+            "raw": 22581
+          },
+          {
+            "gzip": 13111,
+            "path": "cage.png",
+            "raw": 13101
+          },
+          {
+            "gzip": 3525,
+            "path": "assets/account-privacy-Dw-5XLy2.js",
+            "raw": 7501
+          },
+          {
+            "gzip": 1715,
+            "path": "assets/icon-hints-ChlmJOte.js",
+            "raw": 4945
+          },
+          {
+            "gzip": 952,
+            "path": "assets/paused-session-CR6ErfGS.css",
+            "raw": 2771
+          },
+          {
+            "gzip": 828,
+            "path": "assets/desktop-BobMm-83.js",
+            "raw": 1538
+          },
+          {
+            "gzip": 368,
+            "path": "assets/rolldown-runtime-WkwZ5CU-.js",
+            "raw": 599
+          },
+          {
+            "gzip": 322,
+            "path": "assets/icon-hints-oivc-q5N.css",
+            "raw": 436
+          }
+        ]
+      },
+      "mobile": {
+        "available": true,
+        "file_count": 14,
+        "gzip_bytes": 173650,
+        "gzip_kib": 169.6,
+        "includes_favicon": true,
+        "locale_chunks": 0,
+        "raw_bytes": 513109,
+        "raw_kib": 501.1,
+        "resources": [
+          {
+            "gzip": 67244,
+            "path": "assets/vendor-react-DEU_3fwE.js",
+            "raw": 218382
+          },
+          {
+            "gzip": 47300,
+            "path": "assets/mobile-ohPPJb4t.js",
+            "raw": 146008
+          },
+          {
+            "gzip": 17726,
+            "path": "assets/paused-session-Df14wzxm.js",
+            "raw": 47080
+          },
+          {
+            "gzip": 6195,
+            "path": "assets/mobile-Dq_V10oO.css",
+            "raw": 27944
+          },
+          {
+            "gzip": 7927,
+            "path": "assets/session-account-DfThP100.js",
+            "raw": 22088
+          },
+          {
+            "gzip": 13111,
+            "path": "assets/logo-DpllVj1z.png",
+            "raw": 13101
+          },
+          {
+            "gzip": 2245,
+            "path": "assets/session-account-BZDrq4KL.css",
+            "raw": 9203
+          },
+          {
+            "gzip": 2631,
+            "path": "assets/browser-omnibox-BGCzRvVt.js",
+            "raw": 7629
+          },
+          {
+            "gzip": 3525,
+            "path": "assets/account-privacy-Dw-5XLy2.js",
+            "raw": 7501
+          },
+          {
+            "gzip": 2389,
+            "path": "assets/workspace-state-CSnlDag_.js",
+            "raw": 5422
+          },
+          {
+            "gzip": 1715,
+            "path": "assets/icon-hints-ChlmJOte.js",
+            "raw": 4945
+          },
+          {
+            "gzip": 952,
+            "path": "assets/paused-session-CR6ErfGS.css",
+            "raw": 2771
+          },
+          {
+            "gzip": 368,
+            "path": "assets/rolldown-runtime-WkwZ5CU-.js",
+            "raw": 599
+          },
+          {
+            "gzip": 322,
+            "path": "assets/icon-hints-oivc-q5N.css",
+            "raw": 436
+          }
+        ]
+      }
+    },
+    "method": ""
+  },
+  "guard_latency": {
+    "available": true,
+    "binary": "the test binary, not the release binary",
+    "command": "/opt/homebrew/bin/go test -run ^$ -bench BenchmarkGuardHolds -benchmem ./internal/guard/",
+    "entries": 25000,
+    "note": "the benchmark's test binary; never compared with the release binary's size",
+    "p50_ms": 74.7447,
+    "p50_ns": 74744672.0,
+    "rows": [
+      {
+        "entries": 1000,
+        "ns_per_op": 4144068.0
+      },
+      {
+        "entries": 5000,
+        "ns_per_op": 28242565.0
+      },
+      {
+        "entries": 25000,
+        "ns_per_op": 74744672.0
+      }
+    ]
+  },
+  "guest_pss": {
+    "available": false,
+    "pending": "cage run python3 - < scripts/bench-guest-probe.py --seconds 30",
+    "reason": "needs a running guest; run scripts/bench-guest-probe.py inside it"
+  },
+  "host_rss": {
+    "available": true,
+    "bytes": 41172992,
+    "command": "/usr/bin/time -l /Users/ze/Downloads/claude/cc/_output/bin/cage version",
+    "mib": 39.266,
+    "note": "the CLI's peak, not the workbench's steady state"
+  },
+  "load": {
+    "available": true,
+    "busy": true,
+    "cores": 8,
+    "fifteen_minute": 8.94,
+    "five_minute": 11.64,
+    "one_minute": 17.76,
+    "per_cpu": 2.22
+  },
+  "machine": {
+    "cpu_count": 8,
+    "go_version": "go version go1.27.5 darwin/arm64",
+    "host": "ZEdeMacBook-Pro.local",
+    "hyperfine": "hyperfine 2.0.0",
+    "machine": "arm64",
+    "os": "macOS-27.3-arm64-arm-64bit",
+    "processor": "arm",
+    "release": "27.3.0",
+    "system": "Darwin"
+  },
+  "pending": [
+    {
+      "command": "cage run python3 - < scripts/bench-guest-probe.py --seconds 30",
+      "measure": "guest_pss",
+      "reason": "needs a running guest; run scripts/bench-guest-probe.py inside it"
+    },
+    {
+      "measure": "vm_memory",
+      "reason": "no Lima home at /Users/ze/.lima; no instance is configured on this machine"
+    },
+    {
+      "command": "start the environment, then read the 'startup-timing' record in the diagnostics log",
+      "measure": "cold_start",
+      "reason": "needs a running guest; the host records the stages in the diagnostics log"
+    }
+  ],
+  "repeat_check": {
+    "available": true,
+    "first": {
+      "available": true,
+      "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmpejz2vpvd/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
+      "cv": 0.0215,
+      "cv_limit_percent": 5.0,
+      "cv_ok": true,
+      "cv_percent": 2.15,
+      "cv_trimmed": 0.0156,
+      "cv_trimmed_percent": 1.56,
+      "max_ms": 18.819,
+      "mean_ms": 17.989,
+      "median_ms": 17.951,
+      "min_ms": 17.216,
+      "p50_ms": 17.923,
+      "p90_ms": 18.505,
+      "p99_ms": 18.819,
+      "peak_rss_median_bytes": 41779200.0,
+      "peak_rss_median_mib": 39.844,
+      "peak_rss_stdev_bytes": 200272.8188997777,
+      "runs": 20,
+      "spread_note": "the CLI lives for about 17.951 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
+      "spread_robust": 0.0189,
+      "spread_robust_percent": 1.89,
+      "stdev_ms": 0.387
+    },
+    "inner_spread_robust_percent": 2.92,
+    "limit_percent": 5.0,
+    "ok": true,
+    "repetitions": 3,
+    "spread": 0.0253,
+    "spread_percent": 2.53,
+    "values": [
+      {
+        "available": true,
+        "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmpejz2vpvd/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
+        "cv": 0.0215,
+        "cv_limit_percent": 5.0,
+        "cv_ok": true,
+        "cv_percent": 2.15,
+        "cv_trimmed": 0.0156,
+        "cv_trimmed_percent": 1.56,
+        "max_ms": 18.819,
+        "mean_ms": 17.989,
+        "median_ms": 17.951,
+        "min_ms": 17.216,
+        "p50_ms": 17.923,
+        "p90_ms": 18.505,
+        "p99_ms": 18.819,
+        "peak_rss_median_bytes": 41779200.0,
+        "peak_rss_median_mib": 39.844,
+        "peak_rss_stdev_bytes": 200272.8188997777,
+        "runs": 20,
+        "spread_note": "the CLI lives for about 17.951 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
+        "spread_robust": 0.0189,
+        "spread_robust_percent": 1.89,
+        "stdev_ms": 0.387
+      },
+      {
+        "available": true,
+        "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmp1xyo38pp/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
+        "cv": 0.0318,
+        "cv_limit_percent": 5.0,
+        "cv_ok": true,
+        "cv_percent": 3.18,
+        "cv_trimmed": 0.0268,
+        "cv_trimmed_percent": 2.68,
+        "max_ms": 19.514,
+        "mean_ms": 18.489,
+        "median_ms": 18.435,
+        "min_ms": 17.55,
+        "p50_ms": 18.313,
+        "p90_ms": 19.248,
+        "p99_ms": 19.514,
+        "peak_rss_median_bytes": 41771008.0,
+        "peak_rss_median_mib": 39.836,
+        "peak_rss_stdev_bytes": 335834.14009982574,
+        "runs": 20,
+        "spread_note": "the CLI lives for about 18.435 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
+        "spread_robust": 0.034,
+        "spread_robust_percent": 3.4,
+        "stdev_ms": 0.587
+      },
+      {
+        "available": true,
+        "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmp2_sn24mx/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
+        "cv": 0.0415,
+        "cv_limit_percent": 5.0,
+        "cv_ok": true,
+        "cv_percent": 4.15,
+        "cv_trimmed": 0.0294,
+        "cv_trimmed_percent": 2.94,
+        "max_ms": 20.665,
+        "mean_ms": 18.99,
+        "median_ms": 18.887,
+        "min_ms": 17.636,
+        "p50_ms": 18.85,
+        "p90_ms": 19.965,
+        "p99_ms": 20.665,
+        "peak_rss_median_bytes": 41746432.0,
+        "peak_rss_median_mib": 39.812,
+        "peak_rss_stdev_bytes": 357302.50102290226,
+        "runs": 20,
+        "spread_note": "the CLI lives for about 18.887 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
+        "spread_robust": 0.0348,
+        "spread_robust_percent": 3.48,
+        "stdev_ms": 0.789
+      }
+    ],
+    "values_summary": [
+      17.923,
+      18.313,
+      18.85
+    ]
+  },
+  "startup_latency": {
+    "available": true,
+    "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmpudx5xgvh/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
+    "cv": 0.3069,
+    "cv_limit_percent": 5.0,
+    "cv_ok": false,
+    "cv_percent": 30.69,
+    "cv_trimmed": 0.2236,
+    "cv_trimmed_percent": 22.36,
+    "max_ms": 71.803,
+    "mean_ms": 41.501,
+    "median_ms": 38.204,
+    "min_ms": 28.425,
+    "p50_ms": 37.441,
+    "p90_ms": 63.322,
+    "p99_ms": 71.803,
+    "peak_rss_median_bytes": 40837120.0,
+    "peak_rss_median_mib": 38.945,
+    "peak_rss_stdev_bytes": 406274.3440916688,
+    "runs": 20,
+    "spread_note": "the CLI lives for about 38.204 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
+    "spread_robust": 0.1993,
+    "spread_robust_percent": 19.93,
+    "stdev_ms": 12.738
+  },
+  "verdict": {
+    "inner_spread_robust_percent": 2.92,
+    "limit_percent": 5.0,
+    "reason": "the machine was busy (load 2.22 per core); the times are decided by the load",
+    "spread_percent": 2.53,
+    "state": "to_be_measured_again"
+  },
+  "vm_memory": {
+    "available": false,
+    "reason": "no Lima home at /Users/ze/.lima; no instance is configured on this machine"
+  }
+}

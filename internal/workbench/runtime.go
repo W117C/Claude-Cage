@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -354,7 +355,16 @@ func (s *Server) runCage(args ...string) error {
 		}
 	}
 	cmd.Env = append(cmd.Env, cage.JobEnv+"="+execution.id)
-	cmd.Stdout, cmd.Stderr = execution, execution
+	// The guest reports its own stage timings on its output. The lines are
+	// picked out of the stream and kept apart from the host's own stages.
+	if timing := s.currentStartup(); timing != nil {
+		stages := &guestStageWriter{timing: timing}
+		cmd.Stdout = io.MultiWriter(execution, stages)
+		cmd.Stderr = io.MultiWriter(execution, stages)
+		defer stages.Close()
+	} else {
+		cmd.Stdout, cmd.Stderr = execution, execution
+	}
 	if err := cmd.Run(); err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return context.Canceled
@@ -472,6 +482,10 @@ func (s *Server) prepareEnvironmentProxy(reconnectContainer bool) (cage.Config, 
 }
 
 func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
+	// Every start is measured, so the cold-start table describes the attempt
+	// that actually ran.
+	timing := s.beginStartup()
+	defer timing.record(s.profile, "start")
 	s.desktopViews.reset()
 	s.browserViews.reset()
 	s.link().session.close()
@@ -535,6 +549,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if err != nil {
 		return err
 	}
+	timing.stage("proxy_prepare")
 
 	if !rebuild {
 		attachErr := s.attach()
@@ -576,6 +591,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if err := s.finishLocationProbe(ctx, observed, cfg, loc, probeErr); err != nil {
 		return err
 	}
+	timing.stage("exit_probe")
 	if probeErr != nil && !s.environmentPrepared() {
 		return setupProxyPreflightFailure(probeErr)
 	}
@@ -625,9 +641,11 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		s.setMessage("首次准备 Linux 环境与开发工具，可能需要数分钟…")
 		job := s.jobs.execution()
 		job.setSetupProgress(&SetupProgress{Phase: "image", System: linuxSystem, Label: "正在准备 " + guestProgressName(linuxSystem) + " 镜像"})
+		timing.stage("guest_setup")
 		if err = s.runCage("setup"); err != nil {
 			return err
 		}
+		timing.stage("guest_setup_done")
 		job.setSetupProgress(&SetupProgress{Phase: "services", Label: "正在启动本机环境"})
 		defer job.setSetupProgress(nil)
 	}
@@ -639,11 +657,18 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if err = s.runCage(boot...); err != nil {
 		return err
 	}
+	timing.stage("guest_boot")
+	// The guest writes its own stages to a file. Read them here, so a boot
+	// whose output was not streamed still contributes its phases.
+	for _, stage := range s.readGuestStages(s.operationContext(), "boot") {
+		timing.guestStage(stage)
+	}
 	for i := 0; i < 8; i++ {
 		if s.operationContext().Err() != nil {
 			return s.operationContext().Err()
 		}
 		if err = s.attach(); err == nil {
+			timing.stage("attach")
 			return s.checkNetworkIfWanted()
 		}
 		time.Sleep(time.Second)
