@@ -40,7 +40,8 @@ func TestMobileTranscriptInBrowser(t *testing.T) {
 	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=24", "-t", "2", "-c:v", "libx264", "-qp", "0", "-movflags", "+faststart", filepath.Join(project, "demo.mp4")).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	logo, err := os.ReadFile("../../ui/src/logo.png")
+	// 封面图按 100% 宽 / 55vh 展示；ui/src/logo.png 已降到 128px 会糊，改用仓库根 926px 原图。
+	logo, err := os.ReadFile("../../logo.png")
 	if err != nil {
 		t.Fatal(err)
 	}
