@@ -93,7 +93,7 @@ func storageRecoveryRoute(r *http.Request) bool {
 			return true
 		}
 		switch path {
-		case "/api/status", "/api/settings", "/api/appearance", "/api/favorites", "/api/proxy", "/api/agent/routes", "/api/environment/storage", "/api/environment/initialization", "/api/environment/device-reset":
+		case "/api/status", "/api/metrics", "/api/settings", "/api/appearance", "/api/favorites", "/api/proxy", "/api/agent/routes", "/api/environment/storage", "/api/environment/initialization", "/api/environment/device-reset":
 			return true
 		}
 	}

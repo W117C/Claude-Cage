@@ -35,7 +35,9 @@ LDFLAGS := -s -w \
 	-X github.com/lima-vm/lima/v2/pkg/version.Version=$(LIMA_VERSION)
 # yq only edits Lima's YAML here: without its other formats (Lua, HCL, TOML,
 # XML...), 10% smaller. Tests run with the same tags.
-TAGS := yq_noxml,yq_nolua,yq_noini,yq_nohcl,yq_notoml,yq_noprops,yq_nocsv,yq_nouri,yq_nobase64,yq_nosh,yq_noshell
+# cagepprof links the Go profiler in, so CAGE_PROFILE can open it. The
+# listener stays off unless the switch asks for it.
+TAGS := yq_noxml,yq_nolua,yq_noini,yq_nohcl,yq_notoml,yq_noprops,yq_nocsv,yq_nouri,yq_nobase64,yq_nosh,yq_noshell,cagepprof
 # cgo on macOS only, where vz and Lima's file watcher need it. On Linux the
 # hostagent's DNS server uses Go's resolver (Lima builds it with the
 # system's), and the binary cross-compiles with no C compiler.

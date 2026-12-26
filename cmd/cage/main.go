@@ -31,9 +31,13 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/observability"
 	"github.com/Lee-xeo/Claude-Cage/internal/uilocale"
 	"github.com/Lee-xeo/Claude-Cage/internal/workbench"
 )
+
+// debugProfileFlag opens the loopback profile listener for one run.
+const debugProfileFlag = "--debug-profile"
 
 const help = `Claude Cage — local isolated Claude development
 
@@ -138,6 +142,16 @@ func run() int {
 	// The shared commands otherwise name agent-vm and suggest its installer.
 	cli.Command = "claude-cage"
 	cli.UpdateHint = "run 'cage update' to update Cage"
+	// --debug-profile is the command-line twin of CAGE_PROFILE: it opens the
+	// loopback profile listener for this run only. It is taken off the
+	// arguments before the router sees them, so no command has to know about
+	// it.
+	if slices.Contains(os.Args[1:], debugProfileFlag) {
+		if !observability.Enabled() {
+			_ = os.Setenv(observability.EnvProfile, "1")
+		}
+		os.Args = slices.DeleteFunc(os.Args, func(a string) bool { return a == debugProfileFlag })
+	}
 	args, namedAccount, err := cageArgs(os.Args[1:])
 	if err != nil {
 		text := workbench.HostCLIText(filepath.Dir(hostConfigPath()))
@@ -508,12 +522,16 @@ func run() int {
 		return 0
 	}
 	if args[0] == "serve-desktop" {
+		stopProfile := startProfileListener()
+		defer stopProfile()
 		if err := workbench.ServeDesktop(path); err != nil {
 			return fail(err)
 		}
 		return 0
 	}
 	if args[0] == "serve" {
+		stopProfile := startProfileListener()
+		defer stopProfile()
 		if err := workbench.Serve(path); err != nil {
 			return fail(err)
 		}
@@ -829,6 +847,29 @@ func subcommandHelp(args []string) (string, bool) {
 		return help, true
 	}
 	return strings.Join(lines, "\n") + "\n\nRun 'cage --help' for all commands.\n", true
+}
+
+// startProfileListener opens the loopback profile listener when CAGE_PROFILE
+// asks for it. Without the switch nothing is bound and no port is listened
+// on, so a normal run is unaffected. The listener is stopped when the
+// function it was given returns.
+func startProfileListener() func() {
+	if !observability.Enabled() {
+		return func() {}
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	listener, err := observability.ServeProfile(ctx)
+	if err != nil {
+		// A host that cannot be profiled still has to run.
+		diagnostics.Log("warn", "observability", "profile listener not started: "+err.Error())
+		cancel()
+		return func() {}
+	}
+	diagnostics.Log("info", "observability", "profile listener on "+listener.Address)
+	return func() {
+		_ = listener.Close()
+		cancel()
+	}
 }
 
 func fail(err error) int {

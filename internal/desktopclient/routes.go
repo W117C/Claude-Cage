@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/observability"
 )
 
 // EndpointSource reads the current controller and selection at request time.
@@ -23,6 +25,10 @@ func (current EndpointSource) Routes() *DiscoverableMux {
 	})
 	current.agentNativeRoutes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { JSONReply(w, map[string]bool{"ready": true}) })
+	// The runtime counters of the process that answers the request. They are
+	// read-only and describe this host, so they are never forwarded to a
+	// selected remote workload.
+	mux.HandleFunc("GET /api/metrics", func(w http.ResponseWriter, r *http.Request) { JSONReply(w, observability.Snapshot()) })
 	mux.HandleFunc("POST /api/launch", func(w http.ResponseWriter, r *http.Request) {
 		s := current()
 		var input struct {
@@ -180,6 +186,12 @@ func (current EndpointSource) Handler(mux *DiscoverableMux, local *LocalRoutes) 
 		// SSH workload is selected. They use local session authentication.
 		if r.URL.Path == "/api/client/about" || r.URL.Path == "/api/client/language" || r.URL.Path == "/api/client/notifications" ||
 			r.URL.Path == "/api/client/approvals/events" || strings.HasPrefix(r.URL.Path, "/api/client/approvals/") {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		// The runtime counters describe the process that answers the request,
+		// so they are never forwarded to a selected remote workload.
+		if r.URL.Path == "/api/metrics" {
 			mux.ServeHTTP(w, r)
 			return
 		}
