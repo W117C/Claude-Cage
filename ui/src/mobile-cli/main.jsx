@@ -7,7 +7,7 @@ import { RemoteDisplay } from "./remote-browser";
 import { CodeNavigation, ProjectTree, WorkspaceDrawer, WorkspaceSidebar, workspaceTools } from "./workspace-drawer";
 import { deviceCommand } from "./device-navigation.mjs";
 import { notificationTarget } from "./notification-route.mjs";
-import cageLogo from "../logo.png";
+import { Logo } from "../logo.jsx";
 import { accessDenied, request, sessionPath } from "./transport.mjs";
 import { recoverPendingMessage, retryableSessionError, sessionFailureMessage, sessionRetryDelay, sessionRetryLimit } from "./session-recovery.mjs";
 import { activeTurn as active, activeTurnIdForQueue, canDrainQueue, canEditDraft, canSendImmediately, dequeueMessage, enqueueMessage, reconcileDispatchError, reconcileQueueWithSnapshot, removeQueuedMessage, shouldRetryOnQueueAction } from "./message-queue.mjs";
@@ -358,8 +358,8 @@ function App() {
       {phoneWorkspace
         ? <button type="button" className="icon-button" aria-haspopup={wideWorkspace ? undefined : "dialog"} aria-expanded={wideWorkspace ? sidebarOpen : drawer}
           aria-label={wideWorkspace ? (sidebarOpen ? mobileText("收起侧栏") : mobileText("展开侧栏")) : mobileText("展开侧栏")}
-          onClick={() => wideWorkspace ? setSidebarOpen(open => !open) : setDrawer(true)}><img className="brand-mark" src={cageLogo} alt="Cage" /></button>
-        : <a className="icon-button" href="/" aria-label={mobileText("返回工作台")}><img className="brand-mark" src={cageLogo} alt="Cage" /></a>}
+          onClick={() => wideWorkspace ? setSidebarOpen(open => !open) : setDrawer(true)}><Logo className="brand-mark" alt="Cage" /></button>
+        : <a className="icon-button" href="/" aria-label={mobileText("返回工作台")}><Logo className="brand-mark" alt="Cage" /></a>}
       {phoneWorkspace ? (
         current.tool === "browser" || current.tool === "claude"
           ? <div className="workspace-address-slot" ref={setAddressSlot} />

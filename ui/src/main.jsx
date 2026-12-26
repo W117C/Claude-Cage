@@ -16,7 +16,7 @@ import {
   maxSidebarWidth,
   nextSidebarWidth,
 } from "./sidebar-width.mjs";
-import logo from "./logo.png";
+import { Logo } from "./logo.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Clock3,
@@ -2659,7 +2659,7 @@ function App() {
             {showHome && (
               <div className="welcome">
                 <div className="welcome-content">
-                  <img className="welcome-logo" src={logo} alt="Cage" />
+                  <Logo className="welcome-logo" alt="Cage" />
                   {storageRecovery ? <>
                     <h1>{tr("环境存储需要恢复")}</h1>
                     <p className="welcome-subtitle"><SafetyMessage message={status.storage_recovery.error} /></p>

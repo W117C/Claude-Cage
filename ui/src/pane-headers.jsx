@@ -4,12 +4,12 @@ import { Columns2, Rows2, ChevronRight, FolderOpen,
   Maximize2, PanelLeftOpen, X } from "lucide-react";
 import { tabName } from "./workspace-state.mjs";
 import { isMac, shortcut } from "./platform.mjs";
-import logo from "./logo.png";
+import { Logo } from "./logo.jsx";
 import { useTranslation } from "./interface-language.mjs";
 
 export const ExpandSidebar = ({ onClick }) => { const tr = useTranslation(); return  <button className="icon-button sidebar-expand"
   aria-label={tr("展开侧栏")} onClick={onClick}>
-  <img className="sidebar-expand-logo" src={logo} alt="" />
+  <Logo className="sidebar-expand-logo" alt="" />
   <PanelLeftOpen className="sidebar-expand-icon" size={18} />
 </button>; };
 

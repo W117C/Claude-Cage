@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 926 926" width="926" height="926" shape-rendering="crispEdges">
+<title>Cage logo (vector source of logo.png, 926×926)</title>
+  <rect x="0" y="0" width="926" height="926" fill="#FEFCF8"/>
+  <g fill="#292928">
+    <rect x="34" y="80" width="858" height="67"/>
+    <rect x="34" y="147" width="67" height="611"/>
+    <rect x="268" y="147" width="54" height="611"/>
+    <rect x="604" y="147" width="55" height="611"/>
+    <rect x="825" y="147" width="67" height="611"/>
+    <rect x="338" y="345" width="51" height="96"/>
+    <rect x="537" y="345" width="51" height="96"/>
+    <rect x="34" y="758" width="858" height="69"/>
+  </g>
+  <g fill="#F06F44">
+    <rect x="189" y="274" width="79" height="343"/>
+    <rect x="322" y="274" width="282" height="71"/>
+    <rect x="659" y="274" width="78" height="343"/>
+    <rect x="322" y="345" width="16" height="96"/>
+    <rect x="389" y="345" width="148" height="96"/>
+    <rect x="588" y="345" width="16" height="96"/>
+    <rect x="116" y="441" width="73" height="94"/>
+    <rect x="322" y="441" width="282" height="176"/>
+    <rect x="737" y="441" width="74" height="94"/>
+    <rect x="229" y="617" width="39" height="81"/>
+    <rect x="338" y="617" width="55" height="81"/>
+    <rect x="531" y="617" width="54" height="81"/>
+    <rect x="659" y="617" width="38" height="81"/>
+  </g>
+</svg>

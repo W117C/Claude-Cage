@@ -24,7 +24,7 @@ import { applyInterfaceLanguage } from "./interface-language.mjs";
 import { MigrationChoice } from "./ssh-migration";
 import { HostForm } from "./remote-host-form";
 import { SSHConfigImport } from "./ssh-config-import";
-import logo from "./logo.png";
+import { Logo } from "./logo.jsx";
 import "./remote-hosts.css";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { LanguageSettings } from "./language-settings";
@@ -615,7 +615,7 @@ function Environment({ context, refresh, children }) {
         ) : remote ? (
           <Server size={16} />
         ) : (
-          <img className="brand-logo" src={logo} alt="" />
+          <Logo className="brand-logo" alt="" />
         )}
         <strong>{ready ? hostName : "Cage"}</strong>
         {ready && (
@@ -888,7 +888,7 @@ function Environment({ context, refresh, children }) {
               <div className="startup-language-slot"><LanguageSettings compact /></div>
             </div>
             <div className="environment-picker-body">
-              <img className="environment-logo" src={logo} alt="" />
+              <Logo className="environment-logo" alt="" />
               <h1>
                 {localLost
                   ? tr("重新连接本机工作台")
