@@ -341,7 +341,9 @@ export async function collectBaseline({ origin } = {}) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const outIndex = process.argv.indexOf("--out");
   const outDir = outIndex > -1 ? process.argv[outIndex + 1] : "";
-  const results = await collectBaseline();
+  const originIndex = process.argv.indexOf("--origin");
+  const origin = originIndex > -1 ? process.argv[originIndex + 1] : undefined;
+  const results = await collectBaseline({ origin });
   process.stdout.write(formatSummary(results));
   if (outDir) {
     await mkdir(outDir, { recursive: true });
