@@ -91,7 +91,8 @@ jobs:
     # A hosted VM, not a container: the proxy lifecycle binds a physical
     # network interface and the VM boot needs /dev/kvm.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Three attempts of the VM boot, each capped below, plus the setup time.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -128,10 +129,35 @@ jobs:
           ls -l /dev/kvm
           test -w /dev/kvm
       - name: Boot a Debian VM and check its shares and network policy
-        # First run on a hosted runner: reported, not yet required. Remove
-        # continue-on-error once it has passed on main.
-        continue-on-error: true
-        run: make test-vm
+        # This is the only job that exercises the real VM boot path, the one
+        # behind the cold-start numbers. It used to be reported but not
+        # required, so a broken boot could not block a merge. It is required
+        # now, with a retry to absorb hosted-runner flakiness: the first
+        # attempt may fail on a stale instance name or a transient network
+        # error while downloading the image, neither of which is a product bug.
+        # A failure after the last attempt fails the job, and with it the
+        # merge check.
+        run: |
+          # The e2e test uses a fixed instance name, so a previous attempt that
+          # timed out can leave that name behind and make the next attempt fail
+          # before it boots anything. Clear it first.
+          rm -rf "${LIMA_HOME:-$HOME/.lima}/agent-vm-e2e-00000000" || true
+          for attempt in 1 2 3; do
+            echo "::group::test-vm attempt ${attempt}"
+            # make test-vm allows 45m on its own, which would eat the whole
+            # job on one attempt and leave no room for a retry. Cap each
+            # attempt so a stuck boot fails fast and the next one can start.
+            if timeout 25m make test-vm; then
+              echo "::endgroup::"
+              exit 0
+            fi
+            echo "::endgroup::"
+            echo "test-vm attempt ${attempt} failed"
+            rm -rf "${LIMA_HOME:-$HOME/.lima}/agent-vm-e2e-00000000" || true
+            sleep $((attempt * 15))
+          done
+          echo "test-vm failed after 3 attempts"
+          exit 1
   macos:
     needs: workflow-checks
     uses: ./.github/workflows/macos-build.yml
