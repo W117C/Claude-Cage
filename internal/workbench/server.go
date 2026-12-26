@@ -572,12 +572,13 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		requestError(w, errors.New("无法读取项目列表，请检查项目配置"))
 		return
 	}
-	directory := s.environmentDir()
+	// Both directories come from one record read; resolving them separately
+	// walked the profile twice on every poll.
+	directory, identity := cage.EnvironmentPaths(s.profile)
 	running := vmAlive(s.profile, directory)
 	untrackedBuild := untrackedBaseBuild(s.profile)
 	_, e := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
 	localStorage := s.localVMStorage()
-	identity := cage.EnvironmentIdentityDir(s.profile)
 	// Only snapshot in-memory state under the server lock. Disk access and
 	// writes to a slow window must not hold up other clients.
 	s.mu.Lock()

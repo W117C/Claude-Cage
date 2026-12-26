@@ -47,6 +47,30 @@ func EnvironmentDir(profile string) string {
 	if saved, err := LoadEnvironmentRecord(profile); err == nil && saved.Directory != "" {
 		return saved.Directory
 	}
+	return legacyEnvironmentDir(profile)
+}
+
+// EnvironmentPaths resolves the transfer directory and the identity directory
+// from a single record read. A window that polls status needs both, and
+// resolving them separately walks the profile twice.
+func EnvironmentPaths(profile string) (directory, identity string) {
+	saved, err := LoadEnvironmentRecord(profile)
+	record := err == nil
+	if record && saved.Directory != "" {
+		directory = saved.Directory
+	} else {
+		directory = legacyEnvironmentDir(profile)
+	}
+	identity = directory
+	if record && saved.IdentityDirectory != "" {
+		identity = saved.IdentityDirectory
+	}
+	return directory, identity
+}
+
+// legacyEnvironmentDir keeps upgrades pointing at the virtual disk they
+// already have, before the record was written.
+func legacyEnvironmentDir(profile string) string {
 	// CLI and desktop upgrades must retain the same existing virtual disk.
 	var legacy struct {
 		Workspace string `json:"workspace"`
