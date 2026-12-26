@@ -31,7 +31,7 @@ async function createFixture(t) {
 
   await copyFile(buildScript, path.join(mobileDir, "build.sh"));
   await copyFile(exportPlistPath, path.join(mobileDir, "ios", "DebuggingExport.plist"));
-  await writeFile(path.join(root, "ui", "src", "logo.png"), "png");
+  await writeFile(path.join(root, "logo.png"), "png");
   await writeFile(path.join(mobileDir, "assets", "pair-devices.png"), "png");
   await writeFile(path.join(mobileDir, "ios", "AppIcon.json"), "{}");
   await writeFile(path.join(mobileDir, "scripts", "licenses.sh"), "#!/bin/bash\nexit 0\n");
