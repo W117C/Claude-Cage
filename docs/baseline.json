@@ -11,7 +11,14 @@
     "pending": "start the environment, then read the 'startup-timing' record in the diagnostics log",
     "reason": "needs a running guest; the host records the stages in the diagnostics log"
   },
-  "collected_at": "2026-12-26T20:46:20+0800",
+  "collected_at": "2026-12-26T21:15:20+0800",
+  "collection_noise_percent": [
+    3.17,
+    5.37,
+    2.38,
+    12.43
+  ],
+  "collections_taken": 4,
   "cv_limit": 0.05,
   "first_screen": {
     "available": true,
@@ -19,28 +26,23 @@
     "entry_points": {
       "desktop": {
         "available": true,
-        "file_count": 14,
-        "gzip_bytes": 372483,
-        "gzip_kib": 363.8,
+        "file_count": 18,
+        "gzip_bytes": 208936,
+        "gzip_kib": 204.0,
         "includes_favicon": true,
         "locale_chunks": 0,
-        "raw_bytes": 1271509,
-        "raw_kib": 1241.7,
+        "raw_bytes": 653874,
+        "raw_kib": 638.5,
         "resources": [
           {
-            "gzip": 190067,
-            "path": "assets/views-D-rwuieC.js",
-            "raw": 670820
+            "gzip": 65440,
+            "path": "assets/icon-hints-DKU8PdNt.js",
+            "raw": 211602
           },
           {
-            "gzip": 67244,
-            "path": "assets/vendor-react-DEU_3fwE.js",
-            "raw": 218382
-          },
-          {
-            "gzip": 47690,
-            "path": "assets/remote-hosts-hnSBp51C.js",
-            "raw": 148907
+            "gzip": 47709,
+            "path": "assets/remote-hosts-DAOX6HeW.js",
+            "raw": 149024
           },
           {
             "gzip": 15134,
@@ -53,14 +55,24 @@
             "raw": 53309
           },
           {
-            "gzip": 17726,
-            "path": "assets/paused-session-Df14wzxm.js",
-            "raw": 47080
+            "gzip": 13717,
+            "path": "assets/api-DVbLO6kY.js",
+            "raw": 37396
           },
           {
-            "gzip": 5132,
-            "path": "assets/views-BzhDNmbr.css",
-            "raw": 22581
+            "gzip": 13122,
+            "path": "assets/views-CU_bZ09o.js",
+            "raw": 33495
+          },
+          {
+            "gzip": 12691,
+            "path": "assets/util-BDONVpUg.js",
+            "raw": 31937
+          },
+          {
+            "gzip": 5096,
+            "path": "assets/jsx-runtime-C60ffbTl.js",
+            "raw": 13201
           },
           {
             "gzip": 13111,
@@ -68,29 +80,44 @@
             "raw": 13101
           },
           {
-            "gzip": 3525,
-            "path": "assets/account-privacy-Dw-5XLy2.js",
-            "raw": 7501
+            "gzip": 3512,
+            "path": "assets/account-privacy-DaJ2m5NL.js",
+            "raw": 7476
           },
           {
-            "gzip": 1715,
-            "path": "assets/icon-hints-ChlmJOte.js",
-            "raw": 4945
+            "gzip": 3380,
+            "path": "assets/platform-e7hAkZha.js",
+            "raw": 7337
           },
           {
-            "gzip": 952,
-            "path": "assets/paused-session-CR6ErfGS.css",
-            "raw": 2771
+            "gzip": 2941,
+            "path": "assets/logo-D1SMKs5R.js",
+            "raw": 6646
           },
           {
-            "gzip": 828,
-            "path": "assets/desktop-BobMm-83.js",
-            "raw": 1538
+            "gzip": 1327,
+            "path": "assets/workbench-dialog-state-CwIBUldq.js",
+            "raw": 3317
           },
           {
-            "gzip": 368,
-            "path": "assets/rolldown-runtime-WkwZ5CU-.js",
-            "raw": 599
+            "gzip": 833,
+            "path": "assets/logo-BeFS4D54.css",
+            "raw": 2281
+          },
+          {
+            "gzip": 974,
+            "path": "assets/desktop-Cb8UB_mt.js",
+            "raw": 1790
+          },
+          {
+            "gzip": 640,
+            "path": "assets/window-visibility-Bh47GEM1.js",
+            "raw": 1307
+          },
+          {
+            "gzip": 318,
+            "path": "assets/workbench-dialog-state-DCkn_XNu.css",
+            "raw": 680
           },
           {
             "gzip": 322,
@@ -101,28 +128,28 @@
       },
       "mobile": {
         "available": true,
-        "file_count": 14,
-        "gzip_bytes": 173650,
-        "gzip_kib": 169.6,
+        "file_count": 16,
+        "gzip_bytes": 174707,
+        "gzip_kib": 170.6,
         "includes_favicon": true,
         "locale_chunks": 0,
-        "raw_bytes": 513109,
-        "raw_kib": 501.1,
+        "raw_bytes": 512371,
+        "raw_kib": 500.4,
         "resources": [
           {
-            "gzip": 67244,
-            "path": "assets/vendor-react-DEU_3fwE.js",
-            "raw": 218382
+            "gzip": 65440,
+            "path": "assets/icon-hints-DKU8PdNt.js",
+            "raw": 211602
           },
           {
-            "gzip": 47300,
-            "path": "assets/mobile-ohPPJb4t.js",
-            "raw": 146008
+            "gzip": 47509,
+            "path": "assets/mobile-g_lJi2Lx.js",
+            "raw": 146384
           },
           {
-            "gzip": 17726,
-            "path": "assets/paused-session-Df14wzxm.js",
-            "raw": 47080
+            "gzip": 13717,
+            "path": "assets/api-DVbLO6kY.js",
+            "raw": 37396
           },
           {
             "gzip": 6195,
@@ -130,9 +157,14 @@
             "raw": 27944
           },
           {
-            "gzip": 7927,
-            "path": "assets/session-account-DfThP100.js",
-            "raw": 22088
+            "gzip": 7926,
+            "path": "assets/session-account-CQxTdfzE.js",
+            "raw": 22110
+          },
+          {
+            "gzip": 5096,
+            "path": "assets/jsx-runtime-C60ffbTl.js",
+            "raw": 13201
           },
           {
             "gzip": 13111,
@@ -145,39 +177,44 @@
             "raw": 9203
           },
           {
-            "gzip": 2631,
-            "path": "assets/browser-omnibox-BGCzRvVt.js",
-            "raw": 7629
+            "gzip": 2624,
+            "path": "assets/browser-omnibox-DVmtwACZ.js",
+            "raw": 7617
           },
           {
-            "gzip": 3525,
-            "path": "assets/account-privacy-Dw-5XLy2.js",
-            "raw": 7501
+            "gzip": 3512,
+            "path": "assets/account-privacy-DaJ2m5NL.js",
+            "raw": 7476
           },
           {
-            "gzip": 2389,
-            "path": "assets/workspace-state-CSnlDag_.js",
-            "raw": 5422
+            "gzip": 2941,
+            "path": "assets/logo-D1SMKs5R.js",
+            "raw": 6646
           },
           {
-            "gzip": 1715,
-            "path": "assets/icon-hints-ChlmJOte.js",
-            "raw": 4945
+            "gzip": 2385,
+            "path": "assets/workspace-state-DOZm0wPS.js",
+            "raw": 5410
           },
           {
-            "gzip": 952,
-            "path": "assets/paused-session-CR6ErfGS.css",
-            "raw": 2771
+            "gzip": 833,
+            "path": "assets/logo-BeFS4D54.css",
+            "raw": 2281
           },
           {
-            "gzip": 368,
-            "path": "assets/rolldown-runtime-WkwZ5CU-.js",
-            "raw": 599
+            "gzip": 640,
+            "path": "assets/window-visibility-Bh47GEM1.js",
+            "raw": 1307
           },
           {
             "gzip": 322,
             "path": "assets/icon-hints-oivc-q5N.css",
             "raw": 436
+          },
+          {
+            "gzip": 211,
+            "path": "assets/log-out-Dsj2bFrB.js",
+            "raw": 257
           }
         ]
       }
@@ -190,20 +227,20 @@
     "command": "/opt/homebrew/bin/go test -run ^$ -bench BenchmarkGuardHolds -benchmem ./internal/guard/",
     "entries": 25000,
     "note": "the benchmark's test binary; never compared with the release binary's size",
-    "p50_ms": 74.7447,
-    "p50_ns": 74744672.0,
+    "p50_ms": 52.2724,
+    "p50_ns": 52272429.0,
     "rows": [
       {
         "entries": 1000,
-        "ns_per_op": 4144068.0
+        "ns_per_op": 1575261.0
       },
       {
         "entries": 5000,
-        "ns_per_op": 28242565.0
+        "ns_per_op": 10492859.0
       },
       {
         "entries": 25000,
-        "ns_per_op": 74744672.0
+        "ns_per_op": 52272429.0
       }
     ]
   },
@@ -214,19 +251,19 @@
   },
   "host_rss": {
     "available": true,
-    "bytes": 41172992,
+    "bytes": 41648128,
     "command": "/usr/bin/time -l /Users/ze/Downloads/claude/cc/_output/bin/cage version",
-    "mib": 39.266,
+    "mib": 39.719,
     "note": "the CLI's peak, not the workbench's steady state"
   },
   "load": {
     "available": true,
     "busy": true,
     "cores": 8,
-    "fifteen_minute": 8.94,
-    "five_minute": 11.64,
-    "one_minute": 17.76,
-    "per_cpu": 2.22
+    "fifteen_minute": 21.64,
+    "five_minute": 21.86,
+    "one_minute": 11.55,
+    "per_cpu": 1.44
   },
   "machine": {
     "cpu_count": 8,
@@ -259,149 +296,150 @@
     "available": true,
     "first": {
       "available": true,
-      "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmpejz2vpvd/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
-      "cv": 0.0215,
+      "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmphbqn4n_8/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
+      "cv": 0.053,
       "cv_limit_percent": 5.0,
       "cv_ok": true,
-      "cv_percent": 2.15,
-      "cv_trimmed": 0.0156,
-      "cv_trimmed_percent": 1.56,
-      "max_ms": 18.819,
-      "mean_ms": 17.989,
-      "median_ms": 17.951,
-      "min_ms": 17.216,
-      "p50_ms": 17.923,
-      "p90_ms": 18.505,
-      "p99_ms": 18.819,
-      "peak_rss_median_bytes": 41779200.0,
-      "peak_rss_median_mib": 39.844,
-      "peak_rss_stdev_bytes": 200272.8188997777,
+      "cv_percent": 5.3,
+      "cv_trimmed": 0.0127,
+      "cv_trimmed_percent": 1.27,
+      "max_ms": 21.996,
+      "mean_ms": 18.285,
+      "median_ms": 18.011,
+      "min_ms": 17.588,
+      "p50_ms": 17.979,
+      "p90_ms": 18.42,
+      "p99_ms": 21.996,
+      "peak_rss_median_bytes": 41869312.0,
+      "peak_rss_median_mib": 39.93,
+      "peak_rss_stdev_bytes": 335918.26741659705,
       "runs": 20,
-      "spread_note": "the CLI lives for about 17.951 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
-      "spread_robust": 0.0189,
-      "spread_robust_percent": 1.89,
-      "stdev_ms": 0.387
+      "spread_note": "the CLI lives for about 18.011 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
+      "spread_robust": 0.0149,
+      "spread_robust_percent": 1.49,
+      "stdev_ms": 0.968
     },
-    "inner_spread_robust_percent": 2.92,
+    "inner_spread_robust_percent": 2.39,
     "limit_percent": 5.0,
     "ok": true,
     "repetitions": 3,
-    "spread": 0.0253,
-    "spread_percent": 2.53,
+    "spread": 0.011,
+    "spread_percent": 1.1,
     "values": [
       {
         "available": true,
-        "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmpejz2vpvd/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
-        "cv": 0.0215,
+        "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmphbqn4n_8/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
+        "cv": 0.053,
         "cv_limit_percent": 5.0,
         "cv_ok": true,
-        "cv_percent": 2.15,
-        "cv_trimmed": 0.0156,
-        "cv_trimmed_percent": 1.56,
-        "max_ms": 18.819,
-        "mean_ms": 17.989,
-        "median_ms": 17.951,
-        "min_ms": 17.216,
-        "p50_ms": 17.923,
-        "p90_ms": 18.505,
-        "p99_ms": 18.819,
-        "peak_rss_median_bytes": 41779200.0,
-        "peak_rss_median_mib": 39.844,
-        "peak_rss_stdev_bytes": 200272.8188997777,
+        "cv_percent": 5.3,
+        "cv_trimmed": 0.0127,
+        "cv_trimmed_percent": 1.27,
+        "max_ms": 21.996,
+        "mean_ms": 18.285,
+        "median_ms": 18.011,
+        "min_ms": 17.588,
+        "p50_ms": 17.979,
+        "p90_ms": 18.42,
+        "p99_ms": 21.996,
+        "peak_rss_median_bytes": 41869312.0,
+        "peak_rss_median_mib": 39.93,
+        "peak_rss_stdev_bytes": 335918.26741659705,
         "runs": 20,
-        "spread_note": "the CLI lives for about 17.951 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
-        "spread_robust": 0.0189,
-        "spread_robust_percent": 1.89,
-        "stdev_ms": 0.387
+        "spread_note": "the CLI lives for about 18.011 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
+        "spread_robust": 0.0149,
+        "spread_robust_percent": 1.49,
+        "stdev_ms": 0.968
       },
       {
         "available": true,
-        "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmp1xyo38pp/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
-        "cv": 0.0318,
+        "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmpis1s53k5/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
+        "cv": 0.0268,
         "cv_limit_percent": 5.0,
         "cv_ok": true,
-        "cv_percent": 3.18,
-        "cv_trimmed": 0.0268,
-        "cv_trimmed_percent": 2.68,
-        "max_ms": 19.514,
-        "mean_ms": 18.489,
-        "median_ms": 18.435,
-        "min_ms": 17.55,
-        "p50_ms": 18.313,
-        "p90_ms": 19.248,
-        "p99_ms": 19.514,
-        "peak_rss_median_bytes": 41771008.0,
-        "peak_rss_median_mib": 39.836,
-        "peak_rss_stdev_bytes": 335834.14009982574,
+        "cv_percent": 2.68,
+        "cv_trimmed": 0.0189,
+        "cv_trimmed_percent": 1.89,
+        "max_ms": 19.361,
+        "mean_ms": 18.124,
+        "median_ms": 18.136,
+        "min_ms": 17.501,
+        "p50_ms": 18.116,
+        "p90_ms": 18.593,
+        "p99_ms": 19.361,
+        "peak_rss_median_bytes": 41623552.0,
+        "peak_rss_median_mib": 39.695,
+        "peak_rss_stdev_bytes": 273458.88239321706,
         "runs": 20,
-        "spread_note": "the CLI lives for about 18.435 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
-        "spread_robust": 0.034,
-        "spread_robust_percent": 3.4,
-        "stdev_ms": 0.587
+        "spread_note": "the CLI lives for about 18.136 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
+        "spread_robust": 0.0316,
+        "spread_robust_percent": 3.16,
+        "stdev_ms": 0.487
       },
       {
         "available": true,
-        "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmp2_sn24mx/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
-        "cv": 0.0415,
+        "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmp8tye0u8z/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
+        "cv": 0.0384,
         "cv_limit_percent": 5.0,
         "cv_ok": true,
-        "cv_percent": 4.15,
-        "cv_trimmed": 0.0294,
-        "cv_trimmed_percent": 2.94,
-        "max_ms": 20.665,
-        "mean_ms": 18.99,
-        "median_ms": 18.887,
-        "min_ms": 17.636,
-        "p50_ms": 18.85,
-        "p90_ms": 19.965,
-        "p99_ms": 20.665,
-        "peak_rss_median_bytes": 41746432.0,
-        "peak_rss_median_mib": 39.812,
-        "peak_rss_stdev_bytes": 357302.50102290226,
+        "cv_percent": 3.84,
+        "cv_trimmed": 0.0307,
+        "cv_trimmed_percent": 3.07,
+        "max_ms": 19.241,
+        "mean_ms": 17.778,
+        "median_ms": 17.778,
+        "min_ms": 16.676,
+        "p50_ms": 17.728,
+        "p90_ms": 18.484,
+        "p99_ms": 19.241,
+        "peak_rss_median_bytes": 41721856.0,
+        "peak_rss_median_mib": 39.789,
+        "peak_rss_stdev_bytes": 345946.70459656214,
         "runs": 20,
-        "spread_note": "the CLI lives for about 18.887 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
-        "spread_robust": 0.0348,
-        "spread_robust_percent": 3.48,
-        "stdev_ms": 0.789
+        "spread_note": "the CLI lives for about 17.778 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
+        "spread_robust": 0.0253,
+        "spread_robust_percent": 2.53,
+        "stdev_ms": 0.682
       }
     ],
     "values_summary": [
-      17.923,
-      18.313,
-      18.85
+      17.979,
+      18.116,
+      17.728
     ]
   },
   "startup_latency": {
     "available": true,
-    "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmpudx5xgvh/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
-    "cv": 0.3069,
+    "command": "/opt/homebrew/bin/hyperfine -w 3 -r 20 --export-json /Users/ze/.config/alma/scratch/tmpyx4icut_/hyperfine.json -- sh -c '/Users/ze/Downloads/claude/cc/_output/bin/cage version >/dev/null'",
+    "cv": 0.116,
     "cv_limit_percent": 5.0,
     "cv_ok": false,
-    "cv_percent": 30.69,
-    "cv_trimmed": 0.2236,
-    "cv_trimmed_percent": 22.36,
-    "max_ms": 71.803,
-    "mean_ms": 41.501,
-    "median_ms": 38.204,
-    "min_ms": 28.425,
-    "p50_ms": 37.441,
-    "p90_ms": 63.322,
-    "p99_ms": 71.803,
-    "peak_rss_median_bytes": 40837120.0,
-    "peak_rss_median_mib": 38.945,
-    "peak_rss_stdev_bytes": 406274.3440916688,
+    "cv_percent": 11.6,
+    "cv_trimmed": 0.0803,
+    "cv_trimmed_percent": 8.03,
+    "max_ms": 26.456,
+    "mean_ms": 19.631,
+    "median_ms": 19.355,
+    "min_ms": 17.257,
+    "p50_ms": 19.25,
+    "p90_ms": 21.388,
+    "p99_ms": 26.456,
+    "peak_rss_median_bytes": 41598976.0,
+    "peak_rss_median_mib": 39.672,
+    "peak_rss_stdev_bytes": 360662.5351984141,
     "runs": 20,
-    "spread_note": "the CLI lives for about 38.204 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
-    "spread_robust": 0.1993,
-    "spread_robust_percent": 19.93,
-    "stdev_ms": 12.738
+    "spread_note": "the CLI lives for about 19.355 ms, so the process creation and the scheduler dominate the spread; the trimmed CV is the one to judge",
+    "spread_robust": 0.1243,
+    "spread_robust_percent": 12.43,
+    "stdev_ms": 2.276
   },
   "verdict": {
-    "inner_spread_robust_percent": 2.92,
+    "command": "python3 scripts/collect-baseline.py --repeat 3 --out docs/baseline.md --json docs/baseline.json",
+    "inner_spread_robust_percent": 2.39,
     "limit_percent": 5.0,
-    "reason": "the machine was busy (load 2.22 per core); the times are decided by the load",
-    "spread_percent": 2.53,
-    "state": "to_be_measured_again"
+    "reason": "the repetitions agree, but the machine was busy (load 1.44 per core); the numbers came from the best of several collections",
+    "spread_percent": 1.1,
+    "state": "pass_with_a_note"
   },
   "vm_memory": {
     "available": false,

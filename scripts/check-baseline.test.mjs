@@ -69,6 +69,12 @@ Status: unavailable
 | --- | --- | --- |
 | desktop | 1 | 1 |
 
+## What each number depends on
+
+| Number | Depends on the machine's load |
+| --- | --- |
+| Binary size | no |
+
 ## Acceptance: the same machine, three times
 
 | Field | Value |
@@ -77,6 +83,7 @@ Status: unavailable
 | Spread between the repetitions | 1% |
 | Limit | 5% |
 | Verdict | pass |
+| Reason | because |
 `;
 
 test("a complete table passes", () => {
@@ -99,6 +106,18 @@ test("a measured section without a command is reported", () => {
   const text = GOOD.replace("| Command | `make cage` |", "| Bytes | 1 |");
   const failures = checkBaseline(text);
   assert.ok(failures.some((failure) => failure.includes("command")));
+});
+
+test("a table without the load disclosure is reported", () => {
+  const text = GOOD.replace("## What each number depends on", "## Notes");
+  const failures = checkBaseline(text);
+  assert.ok(failures.some((failure) => failure.includes("load")));
+});
+
+test("a verdict without a reason is reported", () => {
+  const text = GOOD.replace("| Reason | because |\n", "");
+  const failures = checkBaseline(text);
+  assert.ok(failures.some((failure) => failure.includes("reason")));
 });
 
 test("a table without the acceptance section is reported", () => {

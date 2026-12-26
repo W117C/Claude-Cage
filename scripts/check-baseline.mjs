@@ -75,6 +75,16 @@ export function checkBaseline(text) {
   if (!text.includes("Acceptance:")) {
     failures.push("the table has no acceptance section");
   }
+  // The table says which numbers the machine's load decides. Without that,
+  // a reader takes a time measured under load for a property of the
+  // binary.
+  if (!text.includes("What each number depends on")) {
+    failures.push("the table does not say which numbers the machine's load decides");
+  }
+  // A verdict is only worth reading with its reason.
+  if (text.includes("| Verdict |") && !text.includes("| Reason |")) {
+    failures.push("the verdict has no reason");
+  }
   // A table that claims a pass must carry the number that backs it.
   if (text.includes("| Verdict | pass |") && !text.includes("| Spread between the repetitions |")) {
     failures.push("the table claims a pass without the spread behind it");
