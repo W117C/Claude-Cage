@@ -843,6 +843,20 @@ type LoadOptions struct {
 	Include func(Manifest) bool
 }
 
+const (
+	// Keep concurrent plugin startup bounded so guest SSH handshakes stay well
+	// below default sshd MaxStartups/MaxSessions limits.
+	maxGuestConcurrentStarts = 3
+	maxTotalConcurrentStarts = 8
+)
+
+type loadSlot struct {
+	manifest Manifest
+	plugin   *External
+	preErr   error
+	startErr error
+}
+
 // LoadPlugins starts every plugin found in the subdirectories of dir that
 // supports this system. A plugin that fails to load, or offers a tool or prompt
 // name already taken, is left out and reported; the others still load. Not
@@ -850,6 +864,10 @@ type LoadOptions struct {
 // Unavailable), and a plugin handling a link scheme that one loaded before
 // it already handles. A plugin that needs a project folder while none is
 // open is reported and returned without running, so it can be restarted.
+//
+// Plugins start concurrently (bounded by maxGuestConcurrentStarts and
+// maxTotalConcurrentStarts), then tool/prompt conflict adjudication and the
+// returned loaded/failures slices are assembled strictly in directory order.
 func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*External, []error) {
 	taken, takenPrompts, off, version, approve := options.Taken, options.TakenPrompts, options.Off, options.Version, options.Approve
 	entries, err := os.ReadDir(dir)
@@ -859,10 +877,7 @@ func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*Exter
 		}
 		return nil, []error{err}
 	}
-	var loaded []*External
-	var failures []error
-	names := slices.Clone(taken)
-	promptNames := slices.Clone(takenPrompts)
+	var slots []*loadSlot
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -871,12 +886,12 @@ func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*Exter
 		manifest, err := LoadManifest(path)
 		if err != nil {
 			if !os.IsNotExist(err) {
-				failures = append(failures, fmt.Errorf("%s: %w", entry.Name(), err))
+				slots = append(slots, &loadSlot{preErr: fmt.Errorf("%s: %w", entry.Name(), err)})
 			}
 			continue
 		}
 		if manifest.Name != entry.Name() {
-			failures = append(failures, fmt.Errorf("%s: the directory must be named after the plugin, %s", entry.Name(), manifest.Name))
+			slots = append(slots, &loadSlot{preErr: fmt.Errorf("%s: the directory must be named after the plugin, %s", entry.Name(), manifest.Name)})
 			continue
 		}
 		if !manifest.Supported() || slices.Contains(off, manifest.Name) || manifest.Unavailable(version, true) == NeedsNewerApplication {
@@ -888,17 +903,52 @@ func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*Exter
 		if options.Include != nil && !options.Include(manifest) {
 			continue
 		}
-		plugin := &External{Manifest: manifest, Dir: path, ProjectDir: options.ProjectDir, CheckProject: options.CheckProject, Approve: approve}
-		if manifest.Kind == KindGuest {
-			plugin.Spawn = func(ctx context.Context) (*exec.Cmd, error) { return options.Guest(ctx, manifest, path) }
+		m, p := manifest, path
+		plugin := &External{Manifest: m, Dir: p, ProjectDir: options.ProjectDir, CheckProject: options.CheckProject, Approve: approve}
+		if m.Kind == KindGuest {
+			plugin.Spawn = func(ctx context.Context) (*exec.Cmd, error) { return options.Guest(ctx, m, p) }
 		} else if options.Env != nil {
-			plugin.Env = func(ctx context.Context) ([]string, error) { return options.Env(ctx, manifest) }
+			plugin.Env = func(ctx context.Context) ([]string, error) { return options.Env(ctx, m) }
 		}
-		if err := plugin.Start(ctx); err != nil {
-			failures = append(failures, err)
+		slots = append(slots, &loadSlot{manifest: m, plugin: plugin})
+	}
+	guestSem := make(chan struct{}, maxGuestConcurrentStarts)
+	totalSem := make(chan struct{}, maxTotalConcurrentStarts)
+	var wg sync.WaitGroup
+	for _, slot := range slots {
+		if slot.plugin == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(slot *loadSlot) {
+			defer wg.Done()
+			if slot.manifest.Kind == KindGuest {
+				guestSem <- struct{}{}
+				defer func() { <-guestSem }()
+			}
+			totalSem <- struct{}{}
+			defer func() { <-totalSem }()
+			// Never cancel the shared ctx: one plugin's failure only affects itself.
+			slot.startErr = slot.plugin.Start(ctx)
+		}(slot)
+	}
+	wg.Wait()
+
+	var loaded []*External
+	var failures []error
+	names := slices.Clone(taken)
+	promptNames := slices.Clone(takenPrompts)
+	for _, slot := range slots {
+		if slot.preErr != nil {
+			failures = append(failures, slot.preErr)
+			continue
+		}
+		plugin, manifest := slot.plugin, slot.manifest
+		if slot.startErr != nil {
+			failures = append(failures, slot.startErr)
 			// One that needs a project folder waits, not running, for the
 			// next project to be opened (see Restart).
-			if _, waiting := errors.AsType[*MissingProjectDirError](err); waiting {
+			if _, waiting := errors.AsType[*MissingProjectDirError](slot.startErr); waiting {
 				loaded = append(loaded, plugin)
 			}
 			continue

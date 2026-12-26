@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,9 @@ func TestMain(m *testing.M) {
 }
 
 func servePlugin(kind string) {
+	if delay, err := time.ParseDuration(os.Getenv("TEST_PLUGIN_DELAY")); err == nil {
+		time.Sleep(delay)
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "p", Version: "1"}, nil)
 	type input struct {
 		Text string `json:"text"`
@@ -36,6 +40,9 @@ func servePlugin(kind string) {
 		Text string `json:"text"`
 	}
 	tool := &mcp.Tool{Name: "repeat_text", Description: "Repeat the given text."}
+	if custom := os.Getenv("TEST_PLUGIN_TOOL"); custom != "" {
+		tool.Name = custom
+	}
 	switch kind {
 	case "worded":
 		tool.Description = "Repeat text from inside the VM."
@@ -715,4 +722,169 @@ func TestPluginPromptsAreForwardedAndFallbackGenerated(t *testing.T) {
 	if _, err := session.GetPrompt(ctx, &mcp.GetPromptParams{Name: "leaky_prompt"}); err == nil {
 		t.Fatal("expected leaky_prompt returning reserved wording to be refused")
 	}
+}
+
+func TestLoadPluginsParallelPreservesOrderConflictsAndCaps(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the plugin program is a shell script")
+	}
+	writeCustom := func(t *testing.T, root, name, manifestKind, tool, delay string, args ...string) {
+		t.Helper()
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		script := fmt.Sprintf("#!/bin/sh\nTEST_PLUGIN=plain TEST_PLUGIN_TOOL=%s TEST_PLUGIN_DELAY=%s exec %s \"$@\"\n", tool, delay, os.Args[0])
+		if err := os.WriteFile(filepath.Join(dir, "run.sh"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := append([]string{"run.sh"}, args...)
+		m := Manifest{Name: name, Version: "1.0.0", Description: "d", Kind: manifestKind, Permissions: []string{}}
+		if manifestKind == KindGuest {
+			m.Engines = &Engines{Cage: ">=0.1.0"}
+			m.Contributes = &Contributes{MCPServers: []MCPServer{{ID: "main", Command: cmd}}}
+		} else {
+			m.Command = cmd
+		}
+		data, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ManifestFile), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("order and conflict winner", func(t *testing.T) {
+		root := t.TempDir()
+		writeCustom(t, root, "a-winner", KindHost, "shared_tool", "250ms")
+		writeCustom(t, root, "b-loser", KindHost, "shared_tool", "0s")
+		brokenDir := filepath.Join(root, "c-broken")
+		if err := os.MkdirAll(brokenDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(brokenDir, ManifestFile), []byte("{invalid"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		writeCustom(t, root, "d-project", KindHost, "d_tool", "0s", "--root", "${PROJECT_DIR}")
+		writeCustom(t, root, "e-fast", KindHost, "e_tool", "200ms")
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		loaded, failures := LoadPlugins(ctx, root, LoadOptions{})
+		defer func() {
+			for _, p := range loaded {
+				p.Close()
+			}
+		}()
+
+		var gotLoaded []string
+		for _, p := range loaded {
+			gotLoaded = append(gotLoaded, p.Manifest.Name)
+		}
+		wantLoaded := []string{"a-winner", "d-project", "e-fast"}
+		if !slices.Equal(gotLoaded, wantLoaded) {
+			t.Fatalf("loaded = %v, want %v", gotLoaded, wantLoaded)
+		}
+		if !loaded[0].Running() {
+			t.Fatal("expected a-winner to remain running")
+		}
+		if loaded[1].Running() {
+			t.Fatal("expected d-project to wait without running")
+		}
+		if len(failures) != 3 {
+			t.Fatalf("failures (%d) = %v, want 3", len(failures), failures)
+		}
+		if !strings.Contains(failures[0].Error(), "plugin b-loser: tool name shared_tool is already in use") {
+			t.Fatalf("failures[0] = %v, want b-loser clash", failures[0])
+		}
+		if !strings.HasPrefix(failures[1].Error(), "c-broken:") {
+			t.Fatalf("failures[1] = %v, want c-broken manifest error", failures[1])
+		}
+		var noProj *MissingProjectDirError
+		if !errors.As(failures[2], &noProj) || noProj.Plugin != "d-project" {
+			t.Fatalf("failures[2] = %v, want MissingProjectDirError for d-project", failures[2])
+		}
+	})
+
+	t.Run("parallel speedup", func(t *testing.T) {
+		root := t.TempDir()
+		for i := 0; i < 4; i++ {
+			name := fmt.Sprintf("p-%d", i)
+			writeCustom(t, root, name, KindHost, fmt.Sprintf("tool_%d", i), "300ms")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		started := time.Now()
+		loaded, failures := LoadPlugins(ctx, root, LoadOptions{})
+		elapsed := time.Since(started)
+		defer func() {
+			for _, p := range loaded {
+				p.Close()
+			}
+		}()
+		if len(failures) != 0 || len(loaded) != 4 {
+			t.Fatalf("loaded=%d failures=%v", len(loaded), failures)
+		}
+		if elapsed >= 750*time.Millisecond {
+			t.Fatalf("expected 4x300ms plugins to load in parallel (<750ms), took %v", elapsed)
+		}
+		t.Logf("4x300ms plugins loaded in %v", elapsed)
+	})
+
+	t.Run("concurrency caps", func(t *testing.T) {
+		root := t.TempDir()
+		for i := 0; i < 6; i++ {
+			writeCustom(t, root, fmt.Sprintf("guest-%d", i), KindGuest, fmt.Sprintf("g_tool_%d", i), "0s")
+			writeCustom(t, root, fmt.Sprintf("host-%d", i), KindHost, fmt.Sprintf("h_tool_%d", i), "0s")
+		}
+		var inFlightGuest, peakGuest atomic.Int64
+		var inFlightTotal, peakTotal atomic.Int64
+		recordPeak := func(dst *atomic.Int64, val int64) {
+			for {
+				cur := dst.Load()
+				if val <= cur || dst.CompareAndSwap(cur, val) {
+					return
+				}
+			}
+		}
+		sentinel := errors.New("stop after hook")
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		loaded, failures := LoadPlugins(ctx, root, LoadOptions{
+			Version: "0.2.9",
+			Guest: func(_ context.Context, _ Manifest, _ string) (*exec.Cmd, error) {
+				g := inFlightGuest.Add(1)
+				tot := inFlightTotal.Add(1)
+				recordPeak(&peakGuest, g)
+				recordPeak(&peakTotal, tot)
+				time.Sleep(120 * time.Millisecond)
+				inFlightGuest.Add(-1)
+				inFlightTotal.Add(-1)
+				return nil, sentinel
+			},
+			Env: func(_ context.Context, _ Manifest) ([]string, error) {
+				tot := inFlightTotal.Add(1)
+				recordPeak(&peakTotal, tot)
+				time.Sleep(120 * time.Millisecond)
+				inFlightTotal.Add(-1)
+				return nil, sentinel
+			},
+		})
+		if len(loaded) != 0 || len(failures) != 12 {
+			t.Fatalf("loaded=%d failures=%d, want 0 and 12", len(loaded), len(failures))
+		}
+		for i, failure := range failures {
+			if !errors.Is(failure, sentinel) {
+				t.Fatalf("failures[%d] = %v, want sentinel error", i, failure)
+			}
+		}
+		if peakGuest.Load() < 1 || peakGuest.Load() > maxGuestConcurrentStarts {
+			t.Fatalf("peak guest concurrency = %d, want 1..%d", peakGuest.Load(), maxGuestConcurrentStarts)
+		}
+		if peakTotal.Load() < peakGuest.Load() || peakTotal.Load() > maxTotalConcurrentStarts {
+			t.Fatalf("peak total concurrency = %d, want %d..%d", peakTotal.Load(), peakGuest.Load(), maxTotalConcurrentStarts)
+		}
+		t.Logf("concurrency peaks: guest=%d total=%d", peakGuest.Load(), peakTotal.Load())
+	})
 }
