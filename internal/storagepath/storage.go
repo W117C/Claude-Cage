@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/fscount"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 )
 
@@ -33,7 +34,7 @@ type Move struct {
 
 func ReadRecord(profile string) (Record, error) {
 	var r Record
-	b, err := os.ReadFile(filepath.Join(profile, LocationFile))
+	b, err := fscount.ReadFile(filepath.Join(profile, LocationFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return r, nil
 	}
@@ -64,7 +65,7 @@ func Physical(path string) (string, error) {
 	if !os.IsNotExist(err) || filepath.Dir(path) == path {
 		return "", err
 	}
-	if _, err = os.Lstat(path); err == nil || !os.IsNotExist(err) {
+	if _, err = fscount.Lstat(path); err == nil || !os.IsNotExist(err) {
 		return "", errors.New("目录包含无法解析的链接")
 	}
 	parent, err := Physical(filepath.Dir(path))
@@ -101,7 +102,7 @@ func Transfers(profile string) string {
 	if root != profile {
 		path = filepath.Join(base+"-clone-downloads", relative, filepath.Base(profile))
 	}
-	if real, err := filepath.EvalSymlinks(path); err == nil {
+	if real, err := fscount.EvalSymlinks(path); err == nil {
 		return real
 	}
 	return path

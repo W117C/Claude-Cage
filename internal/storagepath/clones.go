@@ -11,6 +11,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/fscount"
+
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
@@ -35,7 +37,7 @@ func NewClone(name string) (Clone, error) {
 }
 
 func realDirectory(path string) bool {
-	info, err := os.Lstat(path)
+	info, err := fscount.Lstat(path)
 	return err == nil && info.IsDir() && info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0
 }
 
@@ -46,11 +48,11 @@ func ReadClone(profile string) (Clone, bool) {
 		return Clone{}, false
 	}
 	path := filepath.Join(profile, CloneRecord)
-	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > 1024 {
+	if info, err := fscount.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > 1024 {
 		return Clone{}, false
 	}
 	var saved Clone
-	b, err := os.ReadFile(path)
+	b, err := fscount.ReadFile(path)
 	if err != nil || json.Unmarshal(b, &saved) != nil || saved.ID != id {
 		return Clone{}, false
 	}

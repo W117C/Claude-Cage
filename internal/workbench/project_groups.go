@@ -12,13 +12,14 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/controlapi"
 	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
+	"github.com/Lee-xeo/Claude-Cage/internal/fscount"
 )
 
 type projectGroup = controlapi.ProjectGroup
 
 func (s *Server) readSharedProjects() (sharedProjects, error) {
 	var saved sharedProjects
-	data, err := os.ReadFile(filepath.Join(s.profile, "projects.json"))
+	data, err := fscount.ReadFile(filepath.Join(s.profile, "projects.json"))
 	if os.IsNotExist(err) {
 		return saved, nil
 	}

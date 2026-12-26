@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/fscount"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostimage"
 	"github.com/google/uuid"
 )
@@ -80,7 +81,7 @@ func (i Installation) Validate() error {
 
 func LoadInstallation(profile string) (*Installation, error) {
 	path := filepath.Join(profile, installRecord)
-	info, err := os.Lstat(path)
+	info, err := fscount.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -90,7 +91,7 @@ func LoadInstallation(profile string) (*Installation, error) {
 	if !info.Mode().IsRegular() || info.Size() > 32<<10 {
 		return nil, errors.New("客户机安装记录无法读取")
 	}
-	data, err := os.ReadFile(path)
+	data, err := fscount.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}

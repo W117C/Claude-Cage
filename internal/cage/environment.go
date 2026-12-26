@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/fscount"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 	"github.com/Lee-xeo/Claude-Cage/internal/storagepath"
 	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
@@ -19,7 +20,7 @@ type EnvironmentRecord struct {
 
 func LoadEnvironmentRecord(profile string) (EnvironmentRecord, error) {
 	var saved EnvironmentRecord
-	data, err := os.ReadFile(filepath.Join(profile, "environment.json"))
+	data, err := fscount.ReadFile(filepath.Join(profile, "environment.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return saved, nil
 	}
@@ -36,6 +37,7 @@ func LoadEnvironmentRecord(profile string) (EnvironmentRecord, error) {
 // DefaultEnvironmentDir keeps download transfers outside the default profile,
 // including independent profiles stored below that profile's directory.
 func DefaultEnvironmentDir(profile string) string {
+	fscount.CountDefaultEnvironmentDir()
 	return storagepath.Transfers(profile)
 }
 
@@ -49,13 +51,13 @@ func EnvironmentDir(profile string) string {
 	var legacy struct {
 		Workspace string `json:"workspace"`
 	}
-	if b, err := os.ReadFile(filepath.Join(profile, "workbench.json")); err == nil && json.Unmarshal(b, &legacy) == nil && filepath.IsAbs(legacy.Workspace) {
-		if _, err := os.Stat(filepath.Join(profile, "state", "lima", InstanceName(profile, legacy.Workspace), "lima.yaml")); err == nil {
+	if b, err := fscount.ReadFile(filepath.Join(profile, "workbench.json")); err == nil && json.Unmarshal(b, &legacy) == nil && filepath.IsAbs(legacy.Workspace) {
+		if _, err := fscount.Stat(filepath.Join(profile, "state", "lima", InstanceName(profile, legacy.Workspace), "lima.yaml")); err == nil {
 			return legacy.Workspace
 		}
 	}
 	previous := filepath.Clean(profile) + "-workspace"
-	if _, err := os.Stat(filepath.Join(profile, "state", "lima", InstanceName(profile, previous), "lima.yaml")); err == nil {
+	if _, err := fscount.Stat(filepath.Join(profile, "state", "lima", InstanceName(profile, previous), "lima.yaml")); err == nil {
 		return previous
 	}
 	return DefaultEnvironmentDir(profile)
@@ -76,7 +78,7 @@ func InstanceName(profile, workspace string) string {
 		workspace = saved.IdentityDirectory
 	}
 	home := filepath.Join(profile, "state", "lima")
-	_, err := os.Stat(filepath.Join(profile, storagepath.LocationFile))
+	_, err := fscount.Stat(filepath.Join(profile, storagepath.LocationFile))
 	logical := err == nil
 	if effective, e := ProfileLimaHome(profile, logical); e == nil {
 		home = effective
@@ -84,20 +86,20 @@ func InstanceName(profile, workspace string) string {
 	}
 	dir := paths.Host(filepath.Clean(workspace))
 	expected := vmname.HomeLimit(home, logical).Name(dir)
-	if _, err := os.Stat(filepath.Join(home, expected)); err == nil {
+	if _, err := fscount.Stat(filepath.Join(home, expected)); err == nil {
 		return expected
 	}
 	// A profile restored from a different path can contain an instance made
 	// under a previous socket limit. Only accept a unique, valid truncation
 	// of this exact workspace's name, confirmed by a persistent Lima config.
-	entries, _ := os.ReadDir(home)
+	entries, _ := fscount.ReadDir(home)
 	var old string
 	for _, entry := range entries {
 		name := entry.Name()
 		if !entry.IsDir() || !strings.HasSuffix(name, expected[len(expected)-9:]) || vmname.Limit(len(name)).Name(dir) != name {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(home, name, "lima.yaml")); err != nil {
+		if _, err := fscount.Stat(filepath.Join(home, name, "lima.yaml")); err != nil {
 			continue
 		}
 		if old != "" {

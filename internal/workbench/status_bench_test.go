@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/fscount"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
@@ -84,6 +85,12 @@ func BenchmarkStatusSnapshot(b *testing.B) {
 	// the snapshot.
 	handler := s.handler()
 	b.ReportAllocs()
+	// The snapshot's cost is mostly filesystem work. Report the lookups one
+	// request makes next to ns/op, so a change that reduces them shows up
+	// even when the timing on this machine is noisy. Counting is dormant
+	// unless the benchmark turns it on.
+	fscount.Start()
+	defer fscount.Stop()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		response := httptest.NewRecorder()
@@ -92,6 +99,10 @@ func BenchmarkStatusSnapshot(b *testing.B) {
 			b.Fatalf("status returned %d", response.Code)
 		}
 	}
+	b.StopTimer()
+	b.ReportMetric(float64(fscount.Stats())/float64(b.N), "fsstat/op")
+	b.ReportMetric(float64(fscount.Reads())/float64(b.N), "fsread/op")
+	b.ReportMetric(float64(fscount.DefaultEnvDir())/float64(b.N), "defaultenvdir/op")
 }
 
 // BenchmarkStatusSnapshotRuntime measures the smaller runtime view, which is
