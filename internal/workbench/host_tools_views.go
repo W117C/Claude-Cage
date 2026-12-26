@@ -198,6 +198,15 @@ func hostCallError(w http.ResponseWriter, status, code int, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "message": message})
 }
 
+func (s *Server) pluginLoadingWait(name string) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hostTools != nil && s.hostTools.loading[name] {
+		return s.hostTools.pluginReady[name]
+	}
+	return nil
+}
+
 // callHostTool lists or calls the tools of the MCP server a plugin's page is
 // bound to, for that page.
 func (s *Server) callHostTool(w http.ResponseWriter, r *http.Request) {
@@ -234,6 +243,15 @@ func (s *Server) callHostTool(w http.ResponseWriter, r *http.Request) {
 			plugin = s.loadedPlugin(body.Plugin)
 		}
 		s.hostPagesMu.Unlock()
+	}
+	if plugin == nil && view.Server != "" {
+		if wait := s.pluginLoadingWait(body.Plugin); wait != nil {
+			select {
+			case <-wait:
+				plugin = s.loadedPlugin(body.Plugin)
+			case <-r.Context().Done():
+			}
+		}
 	}
 	if view.Server == "" || plugin == nil {
 		hostCallError(w, http.StatusConflict, hostCallUnavailable, "插件没有在运行，或这个页面没有可调用的服务")

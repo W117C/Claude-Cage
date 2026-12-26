@@ -236,6 +236,13 @@ export function useHostPlugins(active) {
     return () => { revision.current++; clearInterval(timer); };
   }, [active, browsing, refresh, loadDrafts, windowVisible]);
   useEffect(() => { if (browsing && !market.loaded && !market.loading) void loadMarket(); }, [browsing, market.loaded, market.loading, loadMarket]);
+  useEffect(() => {
+    if (!active || !windowVisible || !view?.loading) return;
+    const timer = setInterval(() => {
+      if (!busyRef.current) void refresh();
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [active, windowVisible, view?.loading, refresh]);
   // change sends one request; key names what is in progress, for the buttons.
   const change = useCallback(async (body, key = "change") => {
     beginBusy(key); setActionError(""); revision.current++;
@@ -341,6 +348,7 @@ function entryInfo(entry, view) {
       : !plugin.supported ? { tone: "problem", label: unsupportedLabel(plugin) }
       : plugin.needs_settings ? { tone: "waiting", label: "需要配置" }
       : plugin.loaded ? { tone: "online", label: "运行中" }
+      : plugin.loading ? { tone: "waiting", label: "启动中" }
       : hasWorkbenchUI(plugin) ? { tone: "online", label: "已启用" }
       : !view.enabled ? { tone: "", label: "未开启" }
       : view.running ? { tone: "", label: "未加载" } : { tone: "waiting", label: "等待启动" };

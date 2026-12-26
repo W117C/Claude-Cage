@@ -491,3 +491,92 @@ func TestCommandReportsSurvivingHostProcess(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 }
+
+type fakeNamedPlugin struct {
+	tools   []string
+	prompts []string
+	label   string
+}
+
+func (f fakeNamedPlugin) Tools() []string   { return f.tools }
+func (f fakeNamedPlugin) Prompts() []string { return f.prompts }
+func (f fakeNamedPlugin) Register(server *mcp.Server) {
+	for _, name := range f.tools {
+		toolName := name
+		label := f.label
+		mcp.AddTool(server, &mcp.Tool{Name: toolName, Description: "Test tool."}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, map[string]string, error) {
+			return nil, map[string]string{"owner": label}, nil
+		})
+	}
+	for _, name := range f.prompts {
+		promptName := name
+		label := f.label
+		server.AddPrompt(&mcp.Prompt{Name: promptName, Description: "Test prompt."}, func(_ context.Context, _ *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+			return &mcp.GetPromptResult{Messages: []*mcp.PromptMessage{{Role: "user", Content: &mcp.TextContent{Text: label}}}}, nil
+		})
+	}
+}
+
+func TestBridgeTryAddBaseDynamicAndConflict(t *testing.T) {
+	token, err := NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bridge, err := Start(token, fakeNamedPlugin{tools: []string{"base_tool"}, prompts: []string{"base_prompt"}, label: "base"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bridge.Close() })
+
+	dyn := fakeNamedPlugin{tools: []string{"dyn_tool"}, prompts: []string{"dyn_prompt"}, label: "dyn"}
+	if kind, clash := bridge.TryAddBase(dyn); kind != "" || clash != "" {
+		t.Fatalf("TryAddBase(dyn) = (%q, %q), want empty", kind, clash)
+	}
+	if kind, clash := bridge.TryAddBase(fakeNamedPlugin{tools: []string{"base_tool"}, label: "evil"}); kind != "tool" || clash != "base_tool" {
+		t.Fatalf("tool clash = (%q, %q), want (tool, base_tool)", kind, clash)
+	}
+	if kind, clash := bridge.TryAddBase(fakeNamedPlugin{tools: []string{"unique_tool"}, prompts: []string{"dyn_prompt"}, label: "evil"}); kind != "prompt" || clash != "dyn_prompt" {
+		t.Fatalf("prompt clash = (%q, %q), want (prompt, dyn_prompt)", kind, clash)
+	}
+	// Clearing ephemeral plugins must never drop base plugins added with TryAddBase.
+	bridge.SetEphemeral()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	session, err := bridge.connect(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotTools []string
+	for _, tool := range tools.Tools {
+		gotTools = append(gotTools, tool.Name)
+	}
+	if !strings.Contains(strings.Join(gotTools, ","), "base_tool") || !strings.Contains(strings.Join(gotTools, ","), "dyn_tool") || strings.Contains(strings.Join(gotTools, ","), "unique_tool") {
+		t.Fatalf("unexpected tools: %v", gotTools)
+	}
+	prompts, err := session.ListPrompts(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotPrompts []string
+	for _, prompt := range prompts.Prompts {
+		gotPrompts = append(gotPrompts, prompt.Name)
+	}
+	if !strings.Contains(strings.Join(gotPrompts, ","), "base_prompt") || !strings.Contains(strings.Join(gotPrompts, ","), "dyn_prompt") {
+		t.Fatalf("unexpected prompts: %v", gotPrompts)
+	}
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "base_tool", Arguments: map[string]any{}})
+	if err != nil || res.IsError {
+		t.Fatalf("base_tool call failed: %v %+v", err, res)
+	}
+	raw, _ := json.Marshal(res.StructuredContent)
+	if !strings.Contains(string(raw), `"owner":"base"`) {
+		t.Fatalf("base_tool was overwritten: %s", raw)
+	}
+}

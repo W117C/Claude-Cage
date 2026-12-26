@@ -49,6 +49,7 @@ type hostPluginView struct {
 	// Enabled is false for a plugin the user turned off.
 	Enabled bool                    `json:"enabled"`
 	Loaded  bool                    `json:"loaded"`
+	Loading bool                    `json:"loading,omitempty"`
 	Tools   []hostbridge.ToolInfo   `json:"tools,omitempty"`
 	Prompts []hostbridge.PromptInfo `json:"prompts,omitempty"`
 	// Problem is why the plugin's folder cannot be used.
@@ -156,6 +157,7 @@ type hostToolsView struct {
 	Available bool   `json:"available"`
 	Enabled   bool   `json:"enabled"`
 	Running   bool   `json:"running"`
+	Loading   bool   `json:"loading,omitempty"`
 	Headless  bool   `json:"headless,omitempty"`
 	Platform  string `json:"platform,omitempty"`
 	// Directory is where the user puts plugin folders.
@@ -186,6 +188,7 @@ func (s *Server) hostToolsView() hostToolsView {
 	s.mu.Lock()
 	enabled, tools, off := s.preferences.HostTools, s.hostTools, hostPluginsOff(s.preferences)
 	pluginProblems, missingPrograms := map[string]string{}, map[string]string{}
+	loadingPlugins := map[string]bool{}
 	var problems []string
 	var external []*hostbridge.External
 	for _, group := range []*hostTools{s.hostPages, tools} {
@@ -194,6 +197,7 @@ func (s *Server) hostToolsView() hostToolsView {
 		}
 		maps.Copy(pluginProblems, group.pluginProblems)
 		maps.Copy(missingPrograms, group.missingPrograms)
+		maps.Copy(loadingPlugins, group.loading)
 		problems = append(problems, group.problems...)
 		external = append(external, group.plugins...)
 	}
@@ -202,6 +206,7 @@ func (s *Server) hostToolsView() hostToolsView {
 		Available:    !s.clientOnly,
 		Enabled:      enabled,
 		Running:      tools != nil && tools.serving,
+		Loading:      len(loadingPlugins) > 0,
 		Headless:     s.hostIsHeadless(),
 		Platform:     runtime.GOOS,
 		Directory:    s.hostPluginDir(),
@@ -282,6 +287,8 @@ func (s *Server) hostToolsView() hostToolsView {
 			plugin.Problem = hostPluginUnavailable(unavailable)
 		} else if list, ok := loaded[manifest.Name]; ok {
 			plugin.Loaded, plugin.Tools, plugin.Prompts = true, list, loadedPrompts[manifest.Name]
+		} else if loadingPlugins[manifest.Name] {
+			plugin.Loading = true
 		} else if msg := pluginProblems[manifest.Name]; msg != "" {
 			plugin.Problem = msg
 			plugin.MissingProgram = missingPrograms[manifest.Name]

@@ -56,6 +56,7 @@ type Bridge struct {
 	token       string
 	listener    net.Listener
 	server      *http.Server
+	baseMu      sync.RWMutex
 	base        []Plugin
 	ephemeralMu sync.RWMutex
 	ephemeral   []Plugin
@@ -97,7 +98,10 @@ func Start(token string, plugins ...Plugin) (*Bridge, error) {
 				Prompts: &mcp.PromptCapabilities{ListChanged: true},
 			},
 		})
-		for _, plugin := range b.base {
+		b.baseMu.RLock()
+		base := append([]Plugin(nil), b.base...)
+		b.baseMu.RUnlock()
+		for _, plugin := range base {
 			plugin.Register(server)
 		}
 		b.ephemeralMu.RLock()
@@ -116,8 +120,7 @@ func Start(token string, plugins ...Plugin) (*Bridge, error) {
 	return b, nil
 }
 
-// BaseToolNames returns the tool names currently registered by base plugins.
-func (b *Bridge) BaseToolNames() map[string]bool {
+func (b *Bridge) baseToolNamesLocked() map[string]bool {
 	taken := map[string]bool{}
 	for _, plugin := range b.base {
 		if named, ok := plugin.(namedPlugin); ok {
@@ -129,8 +132,7 @@ func (b *Bridge) BaseToolNames() map[string]bool {
 	return taken
 }
 
-// BasePromptNames returns the prompt names currently registered by base plugins.
-func (b *Bridge) BasePromptNames() map[string]bool {
+func (b *Bridge) basePromptNamesLocked() map[string]bool {
 	taken := map[string]bool{}
 	for _, plugin := range b.base {
 		if named, ok := plugin.(namedPromptPlugin); ok {
@@ -140,6 +142,47 @@ func (b *Bridge) BasePromptNames() map[string]bool {
 		}
 	}
 	return taken
+}
+
+// BaseToolNames returns the tool names currently registered by base plugins.
+func (b *Bridge) BaseToolNames() map[string]bool {
+	b.baseMu.RLock()
+	defer b.baseMu.RUnlock()
+	return b.baseToolNamesLocked()
+}
+
+// BasePromptNames returns the prompt names currently registered by base plugins.
+func (b *Bridge) BasePromptNames() map[string]bool {
+	b.baseMu.RLock()
+	defer b.baseMu.RUnlock()
+	return b.basePromptNamesLocked()
+}
+
+// TryAddBase atomically checks whether plugin's tools or prompts clash with
+// any base plugin already registered on the bridge, and appends plugin to
+// base when none do. On conflict it returns ("tool", name) or ("prompt", name)
+// without modifying the bridge.
+func (b *Bridge) TryAddBase(plugin Plugin) (kind, clash string) {
+	b.baseMu.Lock()
+	defer b.baseMu.Unlock()
+	taken := b.baseToolNamesLocked()
+	if named, ok := plugin.(namedPlugin); ok {
+		for _, name := range named.Tools() {
+			if taken[name] {
+				return "tool", name
+			}
+		}
+	}
+	takenPrompts := b.basePromptNamesLocked()
+	if named, ok := plugin.(namedPromptPlugin); ok {
+		for _, name := range named.Prompts() {
+			if takenPrompts[name] {
+				return "prompt", name
+			}
+		}
+	}
+	b.base = append(b.base, plugin)
+	return "", ""
 }
 
 // SetEphemeral replaces the temporary plugins exposed alongside the base
