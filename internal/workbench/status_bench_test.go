@@ -118,6 +118,8 @@ func BenchmarkStatusSnapshotRuntime(b *testing.B) {
 	// the snapshot.
 	handler := s.handler()
 	b.ReportAllocs()
+	fscount.Start()
+	defer fscount.Stop()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		response := httptest.NewRecorder()
@@ -126,4 +128,8 @@ func BenchmarkStatusSnapshotRuntime(b *testing.B) {
 			b.Fatalf("status returned %d", response.Code)
 		}
 	}
+	b.StopTimer()
+	b.ReportMetric(float64(fscount.Stats())/float64(b.N), "fsstat/op")
+	b.ReportMetric(float64(fscount.Reads())/float64(b.N), "fsread/op")
+	b.ReportMetric(float64(fscount.DefaultEnvDir())/float64(b.N), "defaultenvdir/op")
 }
