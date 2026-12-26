@@ -3,11 +3,13 @@ import { api } from "./api";
 import { environmentCheck } from "./safety";
 import { ProxySettings } from "./proxy-settings";
 import { useTranslation } from "./interface-language.mjs";
+import { useWindowVisibility } from "./window-visibility";
 
 // The importer prepares an exit; the workbench owns all route editing and
 // network checks. Account data remains in the importer until this completes.
 export function PluginNetworkSetup({ exitNodeID, onConfirm, onFinish }) {
   const tr = useTranslation();
+  const windowVisible = useWindowVisibility();
   const [status, setStatus] = useState(null);
   const [setup, setSetup] = useState(null);
   const [dirty, setDirty] = useState(false);
@@ -15,7 +17,10 @@ export function PluginNetworkSetup({ exitNodeID, onConfirm, onFinish }) {
   const [checking, setChecking] = useState(false);
   const refresh = useCallback(async () => setStatus(await api("/status")), []);
   useEffect(() => {
+    // Poll only while the window is visible; a hidden window has nothing to show.
+    if (!windowVisible) return;
     let alive = true;
+
     const tick = async () => {
       try {
         const value = await api("/status");
@@ -30,7 +35,7 @@ export function PluginNetworkSetup({ exitNodeID, onConfirm, onFinish }) {
       alive = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [windowVisible]);
   const applied = Boolean(
     setup?.active &&
     setup.blockReason === "ready" &&

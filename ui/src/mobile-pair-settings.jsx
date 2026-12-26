@@ -3,6 +3,7 @@ import { api, writeClipboard } from "./api";
 import { assertConnection } from "./client-context.mjs";
 import { QrCode } from "lucide-react";
 import { useTranslation } from "./interface-language.mjs";
+import { useWindowVisibility } from "./window-visibility";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
 function normalizeDevices(state) {
@@ -27,6 +28,7 @@ function hasNewPairing(baseline, list) {
 
 export function MobilePairSettings({ target, relay, savedRelay, onChange, onConfirm, onOpenWakeSettings }) {
   const tr = useTranslation();
+  const windowVisible = useWindowVisibility();
   const remote = target.mode === "remote";
   const [host, setHost] = useState("");
   const alias = target.name || target.host_id;
@@ -52,7 +54,11 @@ export function MobilePairSettings({ target, relay, savedRelay, onChange, onConf
   const pairBaseline = useRef(null);
   const paired = devices.length > 0;
   useEffect(() => {
+    // A visible pairing code must keep polling even in the background: the
+    // phone may complete the handshake while this window is not focused.
+    if (!code && !windowVisible) return;
     let active = true;
+
     const check = async () => {
       const revision = statusRevision.current;
       try {
@@ -100,7 +106,7 @@ export function MobilePairSettings({ target, relay, savedRelay, onChange, onConf
       active = false;
       clearInterval(timer);
     };
-  }, [code, manage, remote]);
+  }, [code, manage, remote, windowVisible]);
   async function generate() {
     setBusy(true);
     setNotice("");

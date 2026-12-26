@@ -1,5 +1,5 @@
 import { mobileBackendText, mobileLocale, mobileText } from "./language.mjs";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Archive, ArrowLeft, ArrowUp, LoaderCircle, Monitor, RefreshCw, Square, Terminal, X } from "lucide-react";
@@ -14,7 +14,9 @@ import { activeTurn as active, activeTurnIdForQueue, canDrainQueue, canEditDraft
 import { SessionActionDialog, sortSessions } from "./session-row";
 import { ArchivedSessions } from "../cli-sessions";
 import { SessionAccount } from "../session-account";
-import { PausedSession } from "../paused-session";
+// The paused-session panel only renders while a session is paused, so it stays
+// out of the mobile first-load bundle instead of being preloaded with it.
+const PausedSession = lazy(() => import("../paused-session").then(module => ({ default: module.PausedSession })));
 import { useTranslation } from "../interface-language.mjs";
 import "./mobile.css";
 import { IconHints } from "../icon-hints.jsx";
@@ -878,8 +880,12 @@ function Chat({ id, drafts, ready, visible, refresh, preview, onPreview, headerS
       {actionError && <Notice onRetry={uncertain ? () => retry(false) : undefined} label={mobileText("再次连接")}>{tr(actionError)}</Notice>}
       {session?.single_turn && <p className="note">{mobileText("当前凭据或路由只能验证本轮。请返回会话列表，新建会话后继续。")}</p>}
       {!ready && <p className="note">{mobileText("请在电脑上启动 Cage 环境。")}</p>}
-      {session?.paused && <PausedSession id={id} request={request} disabled={!ready || busy}
-        onContinued={snapshot => accept(snapshot, session.generation)} />}
+      {session?.paused && (
+        <Suspense fallback={null}>
+          <PausedSession id={id} request={request} disabled={!ready || busy}
+            onContinued={snapshot => accept(snapshot, session.generation)} />
+        </Suspense>
+      )}
       <div className="composer-field" onClick={event => {
         if (event.target === event.currentTarget) composerInput.current?.focus();
       }}>
