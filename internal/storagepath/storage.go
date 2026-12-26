@@ -54,21 +54,25 @@ func ValidID(id string) bool {
 // Resolve the existing prefix too: both a new data directory and an offline
 // project grant can have a final component which does not exist yet.
 func Physical(path string) (string, error) {
+	return PhysicalWith(path, nil)
+}
+
+func PhysicalWith(path string, memo *paths.Memo) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", errors.New("请选择绝对路径")
 	}
 	path = filepath.Clean(path)
-	real, err := paths.Resolve(path)
+	real, err := memo.Resolve(path)
 	if err == nil {
 		return real, nil
 	}
 	if !os.IsNotExist(err) || filepath.Dir(path) == path {
 		return "", err
 	}
-	if _, err = fscount.Lstat(path); err == nil || !os.IsNotExist(err) {
+	if _, err = memo.Lstat(path); err == nil || !os.IsNotExist(err) {
 		return "", errors.New("目录包含无法解析的链接")
 	}
-	parent, err := Physical(filepath.Dir(path))
+	parent, err := PhysicalWith(filepath.Dir(path), memo)
 	if err != nil {
 		return "", err
 	}
@@ -87,7 +91,11 @@ func Overlap(a, b string) bool {
 // Transfers keeps each profile's downloads outside its private files and
 // outside the transfer directories mounted by other members of the family.
 func Transfers(profile string) string {
-	root := CloneRoot(profile)
+	return TransfersWith(profile, nil)
+}
+
+func TransfersWith(profile string, memo *paths.Memo) string {
+	root := CloneRootWith(profile, memo)
 	base := filepath.Clean(root)
 	relative := ""
 	if home, err := os.UserHomeDir(); err == nil {
@@ -102,7 +110,7 @@ func Transfers(profile string) string {
 	if root != profile {
 		path = filepath.Join(base+"-clone-downloads", relative, filepath.Base(profile))
 	}
-	if real, err := fscount.EvalSymlinks(path); err == nil {
+	if real, err := memo.EvalSymlinks(path); err == nil {
 		return real
 	}
 	return path

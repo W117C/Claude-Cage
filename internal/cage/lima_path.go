@@ -21,8 +21,12 @@ var ErrLimaSocketPathTooLong = errors.New(LimaSocketPathReason)
 // ProfileLimaHome is the home Cage passes to its embedded Lima. A managed
 // move preserves the logical state link, anchored under the resolved profile.
 func ProfileLimaHome(profile string, custom bool) (string, error) {
+	return profileLimaHomeWith(profile, custom, nil)
+}
+
+func profileLimaHomeWith(profile string, custom bool, memo *paths.Memo) (string, error) {
 	if custom {
-		real, err := paths.Resolve(profile)
+		real, err := memo.Resolve(profile)
 		if err != nil {
 			return "", errors.New("无法解析 Cage 配置目录，请检查配置目录及其链接。")
 		}
@@ -30,7 +34,7 @@ func ProfileLimaHome(profile string, custom bool) (string, error) {
 	}
 	// Resolve junctions and symlinks, including the existing prefix before
 	// the first create, so Lima sees the same home before and after creation.
-	real, err := storagepath.Physical(filepath.Join(profile, "state", "lima"))
+	real, err := storagepath.PhysicalWith(filepath.Join(profile, "state", "lima"), memo)
 	if err != nil {
 		return "", errors.New("无法解析 Lima 存储目录，请检查环境存储及其链接。")
 	}

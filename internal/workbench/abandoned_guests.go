@@ -73,6 +73,29 @@ func (s *Server) abandonedGuestList() []string {
 	return found
 }
 
+// abandonedStatus reads the saved image choice and pending installation record
+// once to compute both abandoned_guests and abandoned_environment.
+func (s *Server) abandonedStatus() (guests []string, envSystem string) {
+	found := abandonedGuests(s.profile)
+	envAbandon := hostimage.AbandonedEnvironment(filepath.Join(s.profile, "state"))
+	pending, pendingErr := guestos.LoadInstallation(s.profile)
+	if name := abandonedGuestName(envAbandon); name != "" && !slices.Contains(found, name) {
+		found = append(found, name)
+	}
+	if pendingErr == nil && pending != nil {
+		if name := abandonedGuestName(pending.System); name != "" && !slices.Contains(found, name) {
+			found = append(found, name)
+		}
+	}
+	slices.Sort(found)
+	if envAbandon != "" {
+		envSystem = envAbandon
+	} else if pendingErr == nil && pending != nil && hostimage.AbandonedLinux(pending.System) {
+		envSystem = pending.System
+	}
+	return found, envSystem
+}
+
 func abandonedGuestMessage(system string) string {
 	name := "所选"
 	switch system {

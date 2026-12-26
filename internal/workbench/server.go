@@ -555,8 +555,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if desktopclient.RequestInitiator(r) == desktopclient.JobInitiatorSetup {
 		s.touchDesktopOnboarding()
 	}
+	lookup := cage.NewLookup(s.profile)
 	if r.URL.Query().Get("view") == "runtime" {
-		running := s.vmRunning()
+		running := vmAliveLookup(lookup, s.profile, lookup.EnvironmentDir())
 		s.mu.Lock()
 		open := s.networkOpenLocked(time.Now())
 		state := hostCLIStatus{Ready: s.ready, Running: running, NetworkOpen: &open, NetworkPaused: s.networkPaused, Job: s.jobs.snapshot()}
@@ -572,10 +573,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		requestError(w, errors.New("无法读取项目列表，请检查项目配置"))
 		return
 	}
-	// Both directories come from one record read; resolving them separately
-	// walked the profile twice on every poll.
-	directory, identity := cage.EnvironmentPaths(s.profile)
-	running := vmAlive(s.profile, directory)
+	// Reuse record reads and physical path resolutions within this request.
+	directory, identity := lookup.EnvironmentPaths()
+	running := vmAliveLookup(lookup, s.profile, directory)
 	untrackedBuild := untrackedBaseBuild(s.profile)
 	_, e := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
 	localStorage := s.localVMStorage()
@@ -621,8 +621,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		view["host_cli_browser"] = s.hostCLIBrowser
 	}
 	s.mu.Unlock()
-	view["abandoned_guests"] = s.abandonedGuestList()
-	view["abandoned_environment"] = s.abandonedEnvironmentSystem()
+	abandonedGuests, abandonedEnv := s.abandonedStatus()
+	view["abandoned_guests"] = abandonedGuests
+	view["abandoned_environment"] = abandonedEnv
 	if system, err := s.installedLinuxSystem(); err != nil {
 		view["guest_system_error"] = err.Error()
 	} else if system != guestos.Debian13 {

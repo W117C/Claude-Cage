@@ -1134,6 +1134,10 @@ func (s *Server) withNetworkMonitorLock(timing *monitorTiming, skipped *int, tic
 }
 
 func vmAlive(profile, workspace string) bool {
+	return vmAliveLookup(nil, profile, workspace)
+}
+
+func vmAliveLookup(lookup *cage.Lookup, profile, workspace string) bool {
 	if containerenv.Configured(profile) {
 		environment, err := containerenv.Load(profile)
 		if err != nil {
@@ -1147,7 +1151,13 @@ func vmAlive(profile, workspace string) bool {
 	if workspace == "" {
 		return false
 	}
-	b, e := os.ReadFile(filepath.Join(profile, "state", "lima", cage.InstanceName(profile, workspace), "cage-running.json"))
+	instance := ""
+	if lookup != nil {
+		instance = lookup.InstanceName(workspace)
+	} else {
+		instance = cage.InstanceName(profile, workspace)
+	}
+	b, e := os.ReadFile(filepath.Join(profile, "state", "lima", instance, "cage-running.json"))
 	if e != nil {
 		return false
 	}

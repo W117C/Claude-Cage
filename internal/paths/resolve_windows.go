@@ -9,6 +9,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const resolveIsEvalSymlinks = false
+
 var finalPathName = windows.GetFinalPathNameByHandle
 
 // Resolve follows directory junctions as well as symbolic links. EvalSymlinks

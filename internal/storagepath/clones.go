@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/fscount"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
@@ -36,19 +37,23 @@ func NewClone(name string) (Clone, error) {
 	return Clone{ID: hex.EncodeToString(key[:5]), Name: name}, nil
 }
 
-func realDirectory(path string) bool {
-	info, err := fscount.Lstat(path)
+func realDirectoryWith(path string, memo *paths.Memo) bool {
+	info, err := memo.Lstat(path)
 	return err == nil && info.IsDir() && info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0
 }
 
 func ReadClone(profile string) (Clone, bool) {
+	return ReadCloneWith(profile, nil)
+}
+
+func ReadCloneWith(profile string, memo *paths.Memo) (Clone, bool) {
 	id := filepath.Base(profile)
 	parent := filepath.Dir(profile)
-	if filepath.Base(parent) != "clones" || len(id) != 10 || strings.Trim(id, "0123456789abcdef") != "" || !realDirectory(parent) || !realDirectory(profile) {
+	if filepath.Base(parent) != "clones" || len(id) != 10 || strings.Trim(id, "0123456789abcdef") != "" || !realDirectoryWith(parent, memo) || !realDirectoryWith(profile, memo) {
 		return Clone{}, false
 	}
 	path := filepath.Join(profile, CloneRecord)
-	if info, err := fscount.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > 1024 {
+	if info, err := memo.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > 1024 {
 		return Clone{}, false
 	}
 	var saved Clone
@@ -61,7 +66,11 @@ func ReadClone(profile string) (Clone, bool) {
 }
 
 func CloneRoot(profile string) string {
-	if _, ok := ReadClone(profile); ok {
+	return CloneRootWith(profile, nil)
+}
+
+func CloneRootWith(profile string, memo *paths.Memo) string {
+	if _, ok := ReadCloneWith(profile, memo); ok {
 		return filepath.Dir(filepath.Dir(profile))
 	}
 	return profile

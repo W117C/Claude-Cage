@@ -34,6 +34,140 @@ func LoadEnvironmentRecord(profile string) (EnvironmentRecord, error) {
 	return saved, nil
 }
 
+// Lookup memoizes profile record reads and physical path resolutions within a
+// single request (such as one /api/status poll). It is not safe for concurrent
+// use and must never be shared across requests.
+type Lookup struct {
+	profile       string
+	memo          *paths.Memo
+	recordLoaded  bool
+	record        EnvironmentRecord
+	recordErr     error
+	homeLoaded    bool
+	home          string
+	homeLogical   bool
+	entriesLoaded bool
+	entries       []os.DirEntry
+}
+
+// NewLookup returns a request-scoped lookup cache for profile.
+func NewLookup(profile string) *Lookup {
+	return &Lookup{profile: profile, memo: paths.NewMemo()}
+}
+
+func (l *Lookup) loadRecord() (EnvironmentRecord, error) {
+	if l == nil {
+		return LoadEnvironmentRecord("")
+	}
+	if !l.recordLoaded {
+		l.record, l.recordErr = LoadEnvironmentRecord(l.profile)
+		l.recordLoaded = true
+	}
+	return l.record, l.recordErr
+}
+
+func (l *Lookup) limaHome() (string, bool) {
+	if !l.homeLoaded {
+		home := filepath.Join(l.profile, "state", "lima")
+		_, err := l.memo.Stat(filepath.Join(l.profile, storagepath.LocationFile))
+		logical := err == nil
+		if effective, e := profileLimaHomeWith(l.profile, logical, l.memo); e == nil {
+			home = effective
+			logical = true // The effective home is already resolved as needed.
+		}
+		l.home = home
+		l.homeLogical = logical
+		l.homeLoaded = true
+	}
+	return l.home, l.homeLogical
+}
+
+func (l *Lookup) homeEntries(home string) []os.DirEntry {
+	if !l.entriesLoaded {
+		l.entries, _ = fscount.ReadDir(home)
+		l.entriesLoaded = true
+	}
+	return l.entries
+}
+
+func (l *Lookup) defaultEnvironmentDir() string {
+	fscount.CountDefaultEnvironmentDir()
+	return storagepath.TransfersWith(l.profile, l.memo)
+}
+
+func (l *Lookup) legacyEnvironmentDir() string {
+	var legacy struct {
+		Workspace string `json:"workspace"`
+	}
+	if b, err := fscount.ReadFile(filepath.Join(l.profile, "workbench.json")); err == nil && json.Unmarshal(b, &legacy) == nil && filepath.IsAbs(legacy.Workspace) {
+		if _, err := l.memo.Stat(filepath.Join(l.profile, "state", "lima", l.InstanceName(legacy.Workspace), "lima.yaml")); err == nil {
+			return legacy.Workspace
+		}
+	}
+	previous := filepath.Clean(l.profile) + "-workspace"
+	if _, err := l.memo.Stat(filepath.Join(l.profile, "state", "lima", l.InstanceName(previous), "lima.yaml")); err == nil {
+		return previous
+	}
+	return l.defaultEnvironmentDir()
+}
+
+// EnvironmentDir matches EnvironmentDir(profile), reusing lookups made in l.
+func (l *Lookup) EnvironmentDir() string {
+	if saved, err := l.loadRecord(); err == nil && saved.Directory != "" {
+		return saved.Directory
+	}
+	return l.legacyEnvironmentDir()
+}
+
+// EnvironmentPaths matches EnvironmentPaths(profile), reusing lookups made in l.
+func (l *Lookup) EnvironmentPaths() (directory, identity string) {
+	saved, err := l.loadRecord()
+	record := err == nil
+	if record && saved.Directory != "" {
+		directory = saved.Directory
+	} else {
+		directory = l.legacyEnvironmentDir()
+	}
+	identity = directory
+	if record && saved.IdentityDirectory != "" {
+		identity = saved.IdentityDirectory
+	}
+	return directory, identity
+}
+
+// InstanceName matches InstanceName(profile, workspace), reusing lookups made in l.
+func (l *Lookup) InstanceName(workspace string) string {
+	if saved, err := l.loadRecord(); err == nil && saved.IdentityDirectory != "" &&
+		paths.Equal(paths.Host(filepath.Clean(workspace)), paths.Host(filepath.Clean(saved.Directory))) {
+		workspace = saved.IdentityDirectory
+	}
+	home, logical := l.limaHome()
+	dir := paths.Host(filepath.Clean(workspace))
+	expected := vmname.HomeLimit(home, logical).Name(dir)
+	if _, err := l.memo.Stat(filepath.Join(home, expected)); err == nil {
+		return expected
+	}
+	entries := l.homeEntries(home)
+	var old string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || !strings.HasSuffix(name, expected[len(expected)-9:]) || vmname.Limit(len(name)).Name(dir) != name {
+			continue
+		}
+		if _, err := l.memo.Stat(filepath.Join(home, name, "lima.yaml")); err != nil {
+			continue
+		}
+		if old != "" {
+			return expected
+		}
+		old = name
+	}
+	if old != "" {
+		return old
+	}
+	return expected
+}
+
 // DefaultEnvironmentDir keeps download transfers outside the default profile,
 // including independent profiles stored below that profile's directory.
 func DefaultEnvironmentDir(profile string) string {
