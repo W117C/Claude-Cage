@@ -174,6 +174,6 @@ clean:
 # stale file would only suggest it was used.
 .PHONY: tailnet-assets
 tailnet-assets:
-	rm -f internal/tailnetassets/assets/*/cage-tailnet-linux-*.gz
+	rm -f internal/tailnetassets/assets/*/cage-tailnet-linux-*.gz internal/tailnetassets/assets/cage-tailnet-linux-*.gz
 	bash scripts/build-tailnet.sh linux $(GOARCH) "$(CURDIR)/_output/tailnet/cage-tailnet-linux-$(GOARCH)"
 	gzip -n -c "$(CURDIR)/_output/tailnet/cage-tailnet-linux-$(GOARCH)" > internal/tailnetassets/assets/$(GOARCH)/cage-tailnet-linux-$(GOARCH).gz
