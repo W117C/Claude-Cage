@@ -49,7 +49,7 @@ if [[ -n "${JAVA_HOME:-}" ]]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
 if [[ "$platform" == ios ]]; then
   brand=".build/ios/Assets.xcassets/CageMark.imageset"
   mkdir -p "$brand"
-  cp ../ui/src/logo.png "$brand/mark.png"
+  cp ../logo.png "$brand/mark.png"
   printf '%s\n' '{"images":[{"filename":"mark.png","idiom":"universal"}],"info":{"author":"xcode","version":1}}' > "$brand/Contents.json"
   devices=".build/ios/Assets.xcassets/PairDevices.imageset"
   mkdir -p "$devices"
@@ -59,7 +59,7 @@ if [[ "$platform" == ios ]]; then
   mkdir -p "$icon"
   printf '%s\n' '{"info":{"author":"xcode","version":1}}' > ".build/ios/Assets.xcassets/Contents.json"
   cp ios/AppIcon.json "$icon/Contents.json"
-  sips -z 1024 1024 ../ui/src/logo.png --out "$icon/Cage.png" >/dev/null
+  sips -z 1024 1024 ../logo.png --out "$icon/Cage.png" >/dev/null
   # One arm64 iPhone slice and one simulator slice for this Mac.
   # Each platform framework is then passed to -create-xcframework exactly once.
   (cd bindings && gomobile bind -target="ios/arm64,iossimulator/$(go env GOHOSTARCH)" -iosversion=17.0 -o "$mobile_dir/.build/ios/Cagemobile.xcframework" .)
