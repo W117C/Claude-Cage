@@ -19,9 +19,11 @@
 为轻量客户端准备私有离线包时，先构建前端和 Tailscale 组件。以下示例面向 Linux ARM64 服务器，在仓库根目录运行。为 x86_64 服务器构建时，将 `arm64` 换成 `amd64`。
 
 ```sh
-make cage-ui tailnet-assets
+make cage-ui tailnet-assets GOARCH=arm64
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags cage_cloud -trimpath -ldflags="-s -w" -o _output/bin/cage-cloud ./cmd/cage
 ```
+
+`make tailnet-assets` 只生成 `GOARCH` 指定架构（这里是目标架构，不是构建机的架构）的 Tailscale 客体组件，二进制也只嵌入这一份；换架构构建时把 `GOARCH` 一起换掉。
 
 制作镜像和离线包时都将 `CAGE_SERVER_BINARY` 设为这个文件的绝对路径。轻量客户端打包会核对包内服务程序的目标架构、构建标签和依赖。启动时，宿主会将当前服务程序复制到容器内。旧版镜像层如果保留了另一份程序，其内容必须与包内的云端服务程序一致，否则需要重新制作镜像。使用完整服务程序生成的离线包仅供完整版使用。
 

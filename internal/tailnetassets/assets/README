@@ -1,1 +1,6 @@
 Guest-only Cage Tailscale payloads are built by scripts/build-tailnet.sh.
+
+`make tailnet-assets` writes the payload for the build target (GOARCH) into
+assets/<GOARCH>/cage-tailnet-linux-<GOARCH>.gz. A build embeds only its own
+target architecture. Each architecture directory holds a README so a checkout
+before the generated payload exists still compiles.

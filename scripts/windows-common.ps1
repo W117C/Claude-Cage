@@ -559,21 +559,21 @@ function Get-VerifiedDependency {
 }
 
 function New-CageTailnetAssets {
-    param([Parameter(Mandatory)][string]$Go, [Parameter(Mandatory)][string]$Stage)
+    param([Parameter(Mandatory)][string]$Go, [Parameter(Mandatory)][string]$Stage, [string]$Arch = 'amd64')
     $repository = Split-Path $PSScriptRoot -Parent
     $osBefore, $archBefore, $cgoBefore = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
     try {
-        $tailnetAssets = Join-Path $repository 'internal/tailnetassets/assets'
+        # A Cage build embeds only the Tailscale guest program of its target
+        # architecture, so only the architecture being packaged is generated.
+        $tailnetAssets = Join-Path $repository ('internal/tailnetassets/assets/'+$Arch)
         New-Item -ItemType Directory -Path $tailnetAssets -Force | Out-Null
-        foreach ($tailnetArch in @('amd64','arm64')) {
-            $env:GOOS = 'linux'; $env:GOARCH = $tailnetArch; $env:CGO_ENABLED = '0'
-            $tailnetOutput = Join-Path $stage ('cage-tailnet-linux-'+$tailnetArch)
-            Push-Location (Join-Path $repository 'tools/tailnet')
-            try { Invoke-BuildTool $go @('build','-trimpath','-ldflags','-s -w','-o',$tailnetOutput,'.') } finally { Pop-Location }
-            $source = [IO.File]::OpenRead($tailnetOutput)
-            $target = [IO.File]::Create((Join-Path $tailnetAssets ('cage-tailnet-linux-'+$tailnetArch+'.gz')))
-            try { $compressed = [IO.Compression.GZipStream]::new($target,[IO.Compression.CompressionMode]::Compress); try { $source.CopyTo($compressed) } finally { $compressed.Dispose() } } finally { $source.Dispose(); $target.Dispose() }
-        }
+        $env:GOOS = 'linux'; $env:GOARCH = $Arch; $env:CGO_ENABLED = '0'
+        $tailnetOutput = Join-Path $stage ('cage-tailnet-linux-'+$Arch)
+        Push-Location (Join-Path $repository 'tools/tailnet')
+        try { Invoke-BuildTool $go @('build','-trimpath','-ldflags','-s -w','-o',$tailnetOutput,'.') } finally { Pop-Location }
+        $source = [IO.File]::OpenRead($tailnetOutput)
+        $target = [IO.File]::Create((Join-Path $tailnetAssets ('cage-tailnet-linux-'+$Arch+'.gz')))
+        try { $compressed = [IO.Compression.GZipStream]::new($target,[IO.Compression.CompressionMode]::Compress); try { $source.CopyTo($compressed) } finally { $compressed.Dispose() } } finally { $source.Dispose(); $target.Dispose() }
     } finally {
         $env:GOOS = $osBefore; $env:GOARCH = $archBefore; $env:CGO_ENABLED = $cgoBefore
     }

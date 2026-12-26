@@ -1,0 +1,3 @@
+Placeholder: a checkout before `make tailnet-assets` compiles, and the build
+reports the missing Tailscale guest program at runtime. The generated
+cage-tailnet-linux-arm64.gz for this architecture is written beside this file.

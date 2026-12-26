@@ -107,6 +107,7 @@ endif
 
 # Build each guest helper for the OS in which it will run.
 assets:
+	rm -f $(ASSETS)/lima-guestagent.Linux-*.gz
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) $(GO) build -trimpath \
 		-ldflags "-s -w -X github.com/lima-vm/lima/v2/pkg/version.Version=$(LIMA_VERSION)" \
 		-o $(ASSETS)/lima-guestagent.Linux-$(GUEST_ARCH) github.com/lima-vm/lima/v2/cmd/lima-guestagent
@@ -166,9 +167,13 @@ clean:
 	rm -rf _output
 	find $(ASSETS) -mindepth 1 ! -name README -exec rm -rf {} +
 
+# Only the guest program of the build target is embedded (internal/tailnetassets).
+# GOARCH is that target, not the machine running make, so a cross build names
+# the architecture the same way it does for the binary itself. Any other
+# architecture's generated payload is removed: a build never embeds it, and a
+# stale file would only suggest it was used.
 .PHONY: tailnet-assets
 tailnet-assets:
-	bash scripts/build-tailnet.sh linux amd64 "$(CURDIR)/_output/tailnet/cage-tailnet-linux-amd64"
-	bash scripts/build-tailnet.sh linux arm64 "$(CURDIR)/_output/tailnet/cage-tailnet-linux-arm64"
-	gzip -n -c _output/tailnet/cage-tailnet-linux-amd64 > internal/tailnetassets/assets/cage-tailnet-linux-amd64.gz
-	gzip -n -c _output/tailnet/cage-tailnet-linux-arm64 > internal/tailnetassets/assets/cage-tailnet-linux-arm64.gz
+	rm -f internal/tailnetassets/assets/*/cage-tailnet-linux-*.gz
+	bash scripts/build-tailnet.sh linux $(GOARCH) "$(CURDIR)/_output/tailnet/cage-tailnet-linux-$(GOARCH)"
+	gzip -n -c "$(CURDIR)/_output/tailnet/cage-tailnet-linux-$(GOARCH)" > internal/tailnetassets/assets/$(GOARCH)/cage-tailnet-linux-$(GOARCH).gz

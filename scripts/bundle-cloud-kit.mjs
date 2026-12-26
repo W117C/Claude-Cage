@@ -49,8 +49,14 @@ async function bundleOnline(target, arch, containerOnly) {
   try {
     const version = fs.readFileSync("VERSION", "utf8").trim();
     const binary = path.join(stage, "cage");
-    for (const tailnetArch of supportedArches) {
-      if (!fs.existsSync(path.resolve("internal/tailnetassets/assets/cage-tailnet-linux-" + tailnetArch + ".gz"))) throw Error("Build Tailscale guest assets before packaging the cloud kit");
+    // The Cage binary below targets linux/<arch> and embeds only the Tailscale
+    // guest program of its own target architecture. A host that just built
+    // Cage for itself (arm64 on Apple Silicon) may have generated only its
+    // own, so make sure this architecture's payload exists.
+    const tailnetAsset = path.resolve("internal/tailnetassets/assets", arch, "cage-tailnet-linux-" + arch + ".gz");
+    if (!fs.existsSync(tailnetAsset)) {
+      if (process.platform === "win32") throw Error("Build Tailscale guest assets for linux/" + arch + " before packaging the cloud kit");
+      execFileSync("make", ["tailnet-assets", "GOARCH=" + arch], { stdio: "inherit" });
     }
     const tags = containerOnly ? ["-tags", "cage_cloud"] : [];
     execFileSync("go", ["build", ...tags, "-trimpath", "-ldflags", "-s -w -X github.com/Lee-xeo/Claude-Cage/internal/version.Version=" + version, "-o", binary, "./cmd/cage"], {

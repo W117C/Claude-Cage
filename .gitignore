@@ -35,7 +35,7 @@ dist
 /claude-cage-promo.mp4
 /.vite/
 
-/internal/tailnetassets/assets/*.gz
+/internal/tailnetassets/assets/*/*.gz
 
 # Local test/compiler output; keep test source and fixtures tracked.
 __pycache__/
