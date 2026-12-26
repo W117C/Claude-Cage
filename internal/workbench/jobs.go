@@ -30,6 +30,7 @@ var (
 type jobManager struct {
 	mu           sync.Mutex
 	state        Job
+	log          jobLog
 	previous     Job
 	cancel       context.CancelFunc
 	done         <-chan struct{}
@@ -64,7 +65,7 @@ func (m *jobManager) submitWithInitiatorTarget(operation sync.Locker, kind, targ
 			if afterSuccess != nil {
 				m.afterSuccess = afterSuccess
 			}
-			return m.state, nil
+			return m.viewLocked(), nil
 		}
 		if kind != "stop" {
 			return Job{}, fmt.Errorf("%w：当前正在%s。请等待完成，或先停止当前操作。", errJobBusy, jobName(m.state.Kind))
@@ -85,20 +86,18 @@ func (m *jobManager) submitWithInitiatorTarget(operation sync.Locker, kind, targ
 	m.cancel = cancel
 	m.done = ctx.Done()
 	m.afterSuccess = afterSuccess
-	previous := m.state
+	previous := m.viewLocked()
 	if previous.Canceled && previous.CanceledBy == "" && m.cancelBy != "" {
 		previous.CanceledBy = m.cancelBy
 	}
 	m.cancelBy = ""
+	m.log.reset()
 	m.state = Job{ID: randomToken()[:12], Kind: kind, Target: target, Initiator: initiator, Running: true, Message: "正在准备…"}
 	m.previous = supersededJob(previous, m.state)
 	execution := &jobExecution{owner: m, id: m.state.ID, ctx: ctx, pauseVersion: pauseVersion}
 	execution.log = diagnostics.NewStreamWithConsumer(diagnostics.Default(), "task/"+kind, "info", func(line string) {
 		if m.state.ID == execution.id {
-			m.state.Log += line
-			if len(m.state.Log) > 24000 {
-				m.state.Log = m.state.Log[len(m.state.Log)-24000:]
-			}
+			m.log.write([]byte(line))
 		}
 	}, func(line string) bool {
 		if m.state.ID == execution.id {
@@ -158,7 +157,7 @@ func (m *jobManager) submitWithInitiatorTarget(operation sync.Locker, kind, targ
 		defer m.mu.Unlock()
 		m.finishLocked(execution, err)
 	}()
-	return m.state, nil
+	return m.viewLocked(), nil
 }
 
 // Progress lines read from one pipe buffer arrive microseconds apart. Such an
@@ -314,7 +313,7 @@ func (m *jobManager) wait(ctx context.Context, id string) {
 func (m *jobManager) find(id string) (Job, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, job := range []Job{m.state, m.previous} {
+	for _, job := range []Job{m.viewLocked(), m.previous} {
 		if id != "" && job.ID == id {
 			return job, true
 		}
@@ -325,7 +324,15 @@ func (m *jobManager) find(id string) (Job, bool) {
 func (m *jobManager) snapshot() Job {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.state
+	return m.viewLocked()
+}
+
+// viewLocked copies the current job with its log materialised. The manager
+// keeps the log in a ring, so the string is built here and not on every write.
+func (m *jobManager) viewLocked() Job {
+	job := m.state
+	job.Log = m.log.String()
+	return job
 }
 
 // execution returns the operation that is actually running, including an old
