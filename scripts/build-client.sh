@@ -33,6 +33,7 @@ if [[ "$skip_ui" == false ]]; then
   npm --prefix ui run build
 else
   node ui/scripts/verify-build.mjs
+  node ui/scripts/gzip-web-assets.mjs
 fi
 [[ -f internal/desktopclient/web/index.html ]] || { echo 'Build the UI before using --skip-ui.' >&2; exit 1; }
 online=$(node scripts/bundle-cloud-kit.mjs --list-dependencies)

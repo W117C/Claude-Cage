@@ -80,6 +80,7 @@ try {
         Invoke-BuildTool $tools['npm'] @('run', '--prefix', 'ui', 'build')
     } else {
         Invoke-BuildTool $node @('ui/scripts/verify-build.mjs')
+        Invoke-BuildTool $node @('ui/scripts/gzip-web-assets.mjs')
     }
     $limaVersion = (Get-Content 'internal/limaembed/lima-version' -Raw).Trim()
     $assets = Join-Path $repository 'internal/limaembed/assets'

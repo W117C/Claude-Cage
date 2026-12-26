@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path"
+	"strings"
 	"testing"
 )
 
@@ -28,8 +29,11 @@ func benchAssetPaths(tb testing.TB) (entry string, largest string, size int64) {
 		if err != nil {
 			return err
 		}
+		// The build is embedded compressed; request the file by its real
+		// name, which is what the page asks for.
+		name := strings.TrimSuffix(path.Join(p), ".gz")
 		if info.Size() > size {
-			size, largest = info.Size(), "/"+path.Join(p)
+			size, largest = info.Size(), "/"+name
 		}
 		return nil
 	})

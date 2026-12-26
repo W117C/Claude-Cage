@@ -15,6 +15,8 @@ dist
 /internal/workbench/web/*
 !/internal/workbench/web/README
 /internal/desktopclient/web/
+# The gzip-compressed copy of that build, which is what the executable embeds.
+/internal/desktopclient/webembed/
 # Local acceptance artifacts may contain host paths, node addresses and sessions.
 /docs/test-reports/
 /docs/plans/

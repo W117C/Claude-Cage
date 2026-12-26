@@ -28,7 +28,10 @@ try {
         Invoke-BuildTool $npm @('--prefix', 'ui', 'run', 'build')
     }
     if (-not (Test-Path -LiteralPath 'internal/desktopclient/web/index.html')) { throw 'Build the UI before using -SkipUI.' }
-    if ($SkipUI) { Invoke-BuildTool $node @('ui/scripts/verify-build.mjs') }
+    if ($SkipUI) {
+        Invoke-BuildTool $node @('ui/scripts/verify-build.mjs')
+        Invoke-BuildTool $node @('ui/scripts/gzip-web-assets.mjs')
+    }
     $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
     $result = Join-Path $stage 'result'
     $app = Join-Path $result 'app'
