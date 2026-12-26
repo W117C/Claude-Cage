@@ -340,6 +340,7 @@ export function SettingsPanel({
                   onClick={async () => {
                     if (id !== section && accountDirty && !(await onConfirm({ title: "放弃尚未保存的修改？", body: "已保存的资料和密码保持不变。", confirm: "放弃修改" }))) return;
                     if (id !== section && proxyDirty && !(await onConfirm({ title: "放弃尚未应用的代理修改？", body: "当前代理仍按已应用的链路运行。离开会丢弃这次节点选择。", confirm: "放弃修改" }))) return;
+                    if (id !== section && resourceDirty && !(await onConfirm({ title: "放弃尚未保存的资源配置？", body: "当前资源配额不会改变。离开会丢弃这次修改。", confirm: "放弃修改" }))) return;
                     setSection(id);
                   }}
                 >
