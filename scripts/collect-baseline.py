@@ -536,11 +536,9 @@ def guard_latency():
     compared with, the release binary's size. The constraint that binds
     is the source and the build flags, which are the same here.
     """
-    go = shutil.which("go")
-    if not go:
-        return {"available": False, "reason": "go is not installed"}
-    command = [go, "test", "-run", "^$", "-bench", "BenchmarkGuardHolds", "-benchmem",
-               "./internal/guard/"]
+    if not shutil.which("make") or not shutil.which("go"):
+        return {"available": False, "reason": "make and go are required"}
+    command = ["make", "bench-guard"]
     result = run(command, cwd=str(ROOT))
     if result.returncode != 0:
         return {
@@ -549,30 +547,42 @@ def guard_latency():
             "command": " ".join(command),
         }
     rows = []
+    branches = []
     for line in result.stdout.splitlines():
         # The name carries the folder size and the processor count:
         # "BenchmarkGuardHolds/entries=25000-8".
-        found = re.match(r"\s*BenchmarkGuardHolds/entries=(\d+)-\d+\s+\d+\s+([\d.]+)\s+ns/op", line)
+        found = re.match(
+            r"\s*BenchmarkGuardHolds/(entries|dirs)=(\d+)(?:-\d+)?\s+\d+\s+([\d.]+)\s+ns/op"
+            r"\s+([\d.]+)\s+p50-ns/op\s+([\d.]+)\s+p99-ns/op", line)
         if found:
-            rows.append({"entries": int(found.group(1)), "ns_per_op": float(found.group(2))})
-    if not rows:
+            kind, count, average, median, tail = found.groups()
+            row = {kind: int(count), "ns_per_op": float(average),
+                   "p50_ns": float(median), "p99_ns": float(tail)}
+            if kind == "dirs" and row["dirs"] == 128:
+                branches.append(row)
+            elif kind == "entries":
+                rows.append(row)
+    large = [row for row in rows if row["entries"] == 25000]
+    if not large or len(large) != len(branches):
         return {
             "available": False,
-            "reason": "the benchmark reported no numbers",
+            "reason": "incomplete guard percentiles for the 25000-entry or 128-subfolder case",
             "command": " ".join(command),
         }
-    # The largest folder is the one that matters: it is what every file
-    # creation in a busy share pays.
-    worst = max(rows, key=lambda row: row["ns_per_op"])
+    # With GOFLAGS=-count=N, Go prints all rounds of each case together.
+    largest = large[-1]
     return {
         "available": True,
         "command": " ".join(command),
         "binary": "the test binary, not the release binary",
         "rows": rows,
-        "p50_ns": worst["ns_per_op"],
-        "entries": worst["entries"],
-        "p50_ms": round(worst["ns_per_op"] / 1e6, 4),
-        "note": "the benchmark's test binary; never compared with the release binary's size",
+        "branched": branches[-1],
+        "p50_ns": largest["p50_ns"],
+        "p99_ns": largest["p99_ns"],
+        "entries": largest["entries"],
+        "p50_ms": round(largest["p50_ns"] / 1e6, 4),
+        "p99_ms": round(largest["p99_ns"] / 1e6, 4),
+        "note": "warm Allow calls in the test binary, last round of each case",
     }
 
 
@@ -706,9 +716,13 @@ def to_markdown(report):
     lines.append("| Field | Value |")
     lines.append("| --- | --- |")
     if guard.get("available"):
-        lines.append("| Cost per decision | %s ns |" % guard.get("p50_ns", ""))
+        lines.append("| Cost per decision (p50) | %s ns |" % guard.get("p50_ns", ""))
+        lines.append("| Cost per decision (p99) | %s ns |" % guard.get("p99_ns", ""))
         lines.append("| Folder size measured | %s entries |" % guard.get("entries", ""))
-        lines.append("| In milliseconds | %s ms |" % guard.get("p50_ms", ""))
+        lines.append("| In milliseconds (p50 / p99) | %s / %s ms |" % (guard["p50_ms"], guard["p99_ms"]))
+        branch = guard["branched"]
+        lines.append("| %s subfolders (p50 / p99) | %s / %s ns |" %
+                     (branch["dirs"], branch["p50_ns"], branch["p99_ns"]))
         lines.append("| Command | `%s` |" % guard.get("command", ""))
         lines.append("| Note | %s |" % guard.get("note", ""))
     else:
@@ -774,7 +788,7 @@ def to_markdown(report):
     lines.append("| --- | --- |")
     lines.append("| Binary size | no: it is a property of the source |")
     lines.append("| Host RSS | barely: the peak of a process that ends by itself |")
-    lines.append("| Guard latency | yes: the benchmark measures a walk over a folder |")
+    lines.append("| Guard latency | yes, the benchmark measures warm directory checks |")
     lines.append("| CLI start-up latency | yes: a process that lives about 20 ms is decided by what the system does around it |")
     lines.append("| Guest PSS | no: it is what the guest's processes hold |")
     lines.append("| VM .memory | no: it is what the configuration reserved |")

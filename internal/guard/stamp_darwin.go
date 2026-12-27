@@ -5,24 +5,19 @@ package guard
 import (
 	"os"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
-type platformStamp struct {
-	dev       uint64
-	ino       uint64
-	nlink     uint64
-	ctimeNano int64
+func indexableVolume(f *os.File) bool {
+	var st unix.Statfs_t
+	return unix.Fstatfs(int(f.Fd()), &st) == nil && st.Flags&unix.MNT_LOCAL != 0 &&
+		unix.ByteSliceToString(st.Fstypename[:]) == "apfs"
 }
 
-func readPlatformStamp(fi os.FileInfo) (platformStamp, int64) {
+func readPlatformStamp(_ *os.Root, _ string, fi os.FileInfo) platformStamp {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st != nil {
-		ct := st.Ctimespec.Nano()
-		return platformStamp{
-			dev:       uint64(st.Dev),
-			ino:       uint64(st.Ino),
-			nlink:     uint64(st.Nlink),
-			ctimeNano: ct,
-		}, ct
+		return platformStamp{uint64(st.Dev), st.Ino, uint64(st.Nlink), st.Ctimespec.Nano()}
 	}
-	return platformStamp{}, 0
+	return platformStamp{}
 }

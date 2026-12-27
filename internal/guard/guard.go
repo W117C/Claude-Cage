@@ -10,10 +10,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -118,13 +119,15 @@ const maxShown = 100
 // A folder with more is asked about, as one that may hold a guarded path.
 var maxScan = 20000
 
-// Guard asks about the writes to guarded paths.
+// Guard asks about writes to guarded paths. Configure its switches and
+// callbacks before serving requests.
 type Guard struct {
 	// VM is named in the question.
 	VM string
 	// Paths, relative, matched anywhere in a written path as whole names,
 	// compared as sshocker folds read-only names (case, normalization, ignorable
 	// characters): each with why it matters ("" for one the user added).
+	// A single writer may edit Paths and then publish it with ReloadRules.
 	Paths map[string]string
 	// Ask shows the question and returns the answer (desktop.Ask). ok false
 	// when no one could be asked.
@@ -136,13 +139,11 @@ type Guard struct {
 	// VerifyHits cross-checks every indexed hit against a full walk.
 	VerifyHits bool
 
-	rulesMu     sync.RWMutex
-	rulesLoaded bool
-	rules       []rule
-	ruleEpoch   atomic.Uint64
+	rules atomic.Pointer[ruleSet]
 
 	idxMu         sync.RWMutex
 	idx           map[string]*rootIndex
+	idxBytes      int
 	idxHits       atomic.Uint64
 	idxMisses     atomic.Uint64
 	idxFallbacks  atomic.Uint64
@@ -182,6 +183,7 @@ func Load(stateDir, vm string) (*Guard, error) {
 	}
 	f, err := os.Open(stateDir + "/" + FileName)
 	if errors.Is(err, os.ErrNotExist) {
+		g.ReloadRules()
 		return g, nil
 	}
 	if err != nil {
@@ -207,6 +209,7 @@ func Load(stateDir, vm string) (*Guard, error) {
 			g.Paths[clean(line)] = ""
 		}
 	}
+	g.ReloadRules()
 	return g, sc.Err()
 }
 
@@ -230,7 +233,7 @@ func foldAll(p string) []string {
 
 func compileRules(paths map[string]string) []rule {
 	rules := make([]rule, 0, len(paths))
-	for p := range paths {
+	for _, p := range slices.Sorted(maps.Keys(paths)) {
 		if ext, ok := strings.CutPrefix(p, "*."); ok && !strings.Contains(ext, "/") {
 			rules = append(rules, rule{path: p, ext: foldAll("." + ext)[0]})
 			continue
@@ -240,25 +243,36 @@ func compileRules(paths map[string]string) []rule {
 	return rules
 }
 
-func (g *Guard) loadRules() []rule {
-	g.rulesMu.RLock()
-	if g.rulesLoaded {
-		rules := g.rules
-		g.rulesMu.RUnlock()
+// A decision, including a directory walk and its dialog, uses one immutable snapshot.
+type ruleSet struct {
+	epoch uint64
+	list  []rule
+	why   map[string]string
+}
+
+// ReloadRules publishes Paths and retires decisions made under the previous policy.
+func (g *Guard) ReloadRules() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var epoch uint64
+	if old := g.rules.Load(); old != nil {
+		epoch = old.epoch
+	}
+	g.rules.Store(&ruleSet{epoch + 1, compileRules(g.Paths), maps.Clone(g.Paths)})
+	g.allowed, g.denied = nil, nil
+}
+
+func (g *Guard) loadRules() *ruleSet {
+	if rules := g.rules.Load(); rules != nil {
 		return rules
 	}
-	g.rulesMu.RUnlock()
-
-	g.rulesMu.Lock()
-	defer g.rulesMu.Unlock()
-	if !g.rulesLoaded {
-		g.rules = compileRules(g.Paths)
-		g.rulesLoaded = true
-		if g.ruleEpoch.Load() == 0 {
-			g.ruleEpoch.Store(1)
-		}
+	// Guard literals may not have gone through Load.
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.rules.Load() == nil {
+		g.rules.Store(&ruleSet{1, compileRules(g.Paths), maps.Clone(g.Paths)})
 	}
-	return g.rules
+	return g.rules.Load()
 }
 
 // hit is what makes a path guarded.
@@ -279,14 +293,16 @@ const (
 	kindInside
 	// The path is a folder with too many entries to look for a guarded file in.
 	kindTooBig
+	// A complete scan could not be made. Never remember an approval.
+	kindUnchecked
 )
 
 // match is the guarded path that rel is or is in, or with entry, that rel is a folder
 // for (a name of the path's leading folders), or holds. Names are compared as a file
 // system might: folded the way sshocker compares read-only names.
-func (g *Guard) match(rel string, entry bool) (hit, bool) {
+func (rules *ruleSet) match(rel string, entry bool) (hit, bool) {
 	comps := foldAll(rel)
-	for _, r := range g.loadRules() {
+	for _, r := range rules.list {
 		if r.ext != "" {
 			if strings.HasSuffix(comps[len(comps)-1], r.ext) {
 				return hit{r.path, kindPath, "p:" + strings.Join(comps, "/")}, true
@@ -303,7 +319,7 @@ func (g *Guard) match(rel string, entry bool) (hit, bool) {
 	if !entry {
 		return hit{}, false
 	}
-	for _, r := range g.loadRules() {
+	for _, r := range rules.list {
 		if r.ext != "" {
 			continue
 		}
@@ -325,75 +341,34 @@ func equal(a, b []string) bool {
 	return len(a) == len(b)
 }
 
-// holds is a guarded path inside the folder rel of root, if rel is one and
-// has one within maxScan entries; a folder with more is a hit of its own, as
-// it may hold one. Nothing outside root is looked at.
-func (g *Guard) holds(root, rel string) (hit, bool) {
-	return g.holdsIndexed(root, rel)
-}
-
-func (g *Guard) holdsWalk(root, rel string) (hit, bool) {
-	r, err := os.OpenRoot(root)
-	if err != nil {
-		return hit{}, false
-	}
-	defer r.Close()
-	if fi, err := r.Lstat(rel); err != nil || !fi.IsDir() {
-		return hit{}, false
-	}
-	var found hit
-	seen := 0
-	_ = fs.WalkDir(r.FS(), rel, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == rel {
-			return nil
-		}
-		if seen++; seen > maxScan {
-			found = hit{fmt.Sprintf("a folder with more than %d entries", maxScan), kindTooBig, "b:" + strings.Join(foldAll(rel), "/")}
-			return fs.SkipAll
-		}
-		if m, ok := g.match(p, false); ok {
-			found = hit{m.rule, kindInside, "i:" + strings.Join(foldAll(rel), "/")}
-			return fs.SkipAll
-		}
-		return nil
-	})
-	return found, found.rule != ""
-}
-
 // Allow reports whether the VM may write rel, under the share root: yes
 // unless rel is guarded and the user says no, or cannot be asked. entry is
 // sshocker's: rel is a name that is created, removed or moved, not a file
 // whose content changes.
 func (g *Guard) Allow(root, rel string, entry bool) bool {
-	h, ok := g.match(rel, entry)
+	rules := g.loadRules()
+	h, ok := rules.match(rel, entry)
 	if !ok && entry {
-		h, ok = g.holds(root, rel)
+		h, ok = g.holds(root, rel, rules)
 	}
 	if !ok {
-		if entry {
-			g.noteAllowedEntryMutation(root, rel, false)
-		}
-		return true
+		return g.rules.Load() == rules
 	}
 	key := root + "/" + h.key
-	if allow, decided := g.decided(key); decided {
-		if allow && entry {
-			g.noteAllowedEntryMutation(root, rel, true)
-		}
+	if allow, decided := g.decided(key, rules); decided {
 		return allow
 	}
 	g.askMu.Lock()
 	defer g.askMu.Unlock()
 	// Another share may have asked meanwhile.
-	if allow, decided := g.decided(key); decided {
-		if allow && entry {
-			g.noteAllowedEntryMutation(root, rel, true)
-		}
+	if allow, decided := g.decided(key, rules); decided {
 		return allow
 	}
 
-	why := g.Paths[h.rule]
-	if h.kind == kindTooBig {
+	why := rules.why[h.rule]
+	if h.kind == kindUnchecked {
+		why = "The folder could not be checked for guarded files."
+	} else if h.kind == kindTooBig {
 		why = "It may hold a file agent-vm guards."
 	} else if why == "" {
 		why = "You asked agent-vm to guard it (~/.agent-vm/" + FileName + ")."
@@ -402,25 +377,35 @@ func (g *Guard) Allow(root, rel string, entry bool) bool {
 	msg := question(root, rel, h, why)
 	ctx, cancel := context.WithTimeout(context.Background(), answerWithin)
 	defer cancel()
-	allow, asked := g.Ask(ctx, title, msg)
+	var allow, asked bool
+	if g.Ask != nil {
+		allow, asked = g.Ask(ctx, title, msg)
+	}
 	if !asked && g.Tell != nil {
 		g.Tell(title, fmt.Sprintf("Refused: the VM wanted to change %s in %s, and no dialog could ask you.", h.rule, root))
 	}
 
-	if allow {
-		g.mu.Lock()
+	var notice string
+	defer func() {
+		if notice != "" && g.Tell != nil {
+			g.Tell(title, notice)
+		}
+	}()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.rules.Load() != rules {
+		return false
+	}
+	if allow && asked {
+		if h.kind == kindUnchecked || h.kind == kindTooBig {
+			return true
+		}
 		if g.allowed == nil {
 			g.allowed = map[string]bool{}
 		}
 		g.allowed[key] = true
-		g.mu.Unlock()
-		if entry {
-			g.noteAllowedEntryMutation(root, rel, true)
-		}
 		return true
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	now := g.time()
 	if g.denied == nil {
 		g.denied = map[string]time.Time{}
@@ -433,9 +418,7 @@ func (g *Guard) Allow(root, rel string, entry bool) bool {
 	if len(g.refusals) >= maxRefusals {
 		g.coolUntil = now.Add(coolDown)
 		g.refusals = nil
-		if g.Tell != nil {
-			g.Tell(title, fmt.Sprintf("The VM asked to change guarded files %d times and was refused: it is refused without asking for %d minutes.", maxRefusals, int(coolDown/time.Minute)))
-		}
+		notice = fmt.Sprintf("The VM asked to change guarded files %d times and was refused: it is refused without asking for %d minutes.", maxRefusals, int(coolDown/time.Minute))
 	}
 	return false
 }
@@ -449,9 +432,12 @@ func (g *Guard) time() time.Time {
 
 // decided is the standing answer for key: allowed, refused for a while, or
 // refused while the VM is cooling down.
-func (g *Guard) decided(key string) (allow, ok bool) {
+func (g *Guard) decided(key string, rules *ruleSet) (allow, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.rules.Load() != rules {
+		return false, true
+	}
 	now := g.time()
 	if g.allowed[key] {
 		return true, true
@@ -469,6 +455,7 @@ func (g *Guard) decided(key string) (allow, ok bool) {
 // and a cleaned tail of it are shown.
 func question(root, rel string, h hit, why string) string {
 	var what string
+	prompt := "Allow it? (Until the VM stops.)"
 	switch h.kind {
 	case kindPath:
 		what = "change " + h.rule
@@ -476,10 +463,14 @@ func question(root, rel string, h hit, why string) string {
 		what = "create, move or remove a folder that holds " + h.rule
 	case kindInside:
 		what = "move or remove a folder that holds " + h.rule
+	case kindUnchecked:
+		what = "change a folder that could not be checked"
+		prompt = "Allow this change once?"
 	case kindTooBig:
+		prompt = "Allow this change once?"
 		what = "move or remove " + h.rule + " (too many to check for guarded files)"
 	}
-	return fmt.Sprintf("The VM wants to %s in %s.\n\nPath: %s\n\n%s\n\nAllow it? (Until the VM stops.)", what, root, shown(rel), why)
+	return fmt.Sprintf("The VM wants to %s in %s.\n\nPath: %s\n\n%s\n\n%s", what, root, shown(rel), why, prompt)
 }
 
 // shown is rel without what could fake or hide text in a dialog: control, format and

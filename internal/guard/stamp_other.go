@@ -4,8 +4,8 @@ package guard
 
 import "os"
 
-type platformStamp struct{}
+func indexableVolume(*os.File) bool { return false }
 
-func readPlatformStamp(os.FileInfo) (platformStamp, int64) {
-	return platformStamp{}, 0
+func readPlatformStamp(*os.Root, string, os.FileInfo) platformStamp {
+	return platformStamp{}
 }

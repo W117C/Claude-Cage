@@ -6,7 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -34,7 +37,6 @@ func newPairGuards(t *testing.T, list string) (indexed *Guard, reference *Guard,
 	if err != nil {
 		t.Fatal(err)
 	}
-	indexed.VerifyHits = true
 	reference.DisableIndex = true
 
 	idxCap = &diffCapture{}
@@ -95,8 +97,8 @@ func TestGuardDifferentialEquivalenceSyntheticAndMutations(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		must(os.WriteFile(filepath.Join(root, "big", fmt.Sprintf("f%d", i)), nil, 0o644))
 	}
-	must(os.MkdirAll(filepath.Join(root, "big", "a"), 0o755))
-	must(os.WriteFile(filepath.Join(root, "big", "a", ".envrc"), nil, 0o644))
+	must(os.MkdirAll(filepath.Join(root, "big", "z"), 0o755))
+	must(os.WriteFile(filepath.Join(root, "big", "z", ".envrc"), nil, 0o644))
 	// Symlink pointing outside root containing a guarded filename.
 	must(os.WriteFile(filepath.Join(outside, ".envrc"), []byte("outside"), 0o644))
 	must(os.MkdirAll(filepath.Join(root, "linkholder"), 0o755))
@@ -104,16 +106,32 @@ func TestGuardDifferentialEquivalenceSyntheticAndMutations(t *testing.T) {
 	must(os.MkdirAll(filepath.Join(root, "linkname"), 0o755))
 	must(os.Symlink(filepath.Join(outside, ".envrc"), filepath.Join(root, "linkname", ".envrc")))
 
-	// Age directories past racyThreshold (os.Chtimes updates mtime only; sleep
-	// lets ctime clear the 20ms racy window on APFS/Linux too).
-	oldTime := time.Now().Add(-time.Second)
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			_ = os.Chtimes(p, oldTime, oldTime)
+	must(os.MkdirAll(filepath.Join(root, "swapdir"), 0o755))
+	must(os.WriteFile(filepath.Join(root, "swapdir", "ok.txt"), []byte("ok"), 0o644))
+	must(os.MkdirAll(filepath.Join(root, "policy"), 0o755))
+	must(os.WriteFile(filepath.Join(root, "policy", "Makefile"), []byte("all:"), 0o644))
+	time.Sleep(racyThreshold + 25*time.Millisecond)
+
+	t.Run("scan-limit", func(t *testing.T) {
+		oldMaxScan := maxScan
+		t.Cleanup(func() { maxScan = oldMaxScan })
+		maxScan = 3
+		idx, ref, a, b := newPairGuards(t, "")
+		for _, answer := range []bool{true, false} {
+			assertPairAllow(t, "over-limit", idx, ref, a, b, root, "big", true, answer)
+			if len(a.asked) != 1 || !strings.Contains(a.asked[0], "more than 3 entries") || !strings.Contains(a.asked[0], "once?") {
+				t.Fatalf("expected a one-time over-limit prompt: %v", a.asked)
+			}
 		}
-		return nil
+		if idx.Stats().Hits != 1 {
+			t.Fatalf("second over-limit check did not hit the index: %+v", idx.Stats())
+		}
+		maxScan = 100
+		assertPairAllow(t, "raised-limit", idx, ref, a, b, root, "big", true, false)
+		if len(a.asked) != 1 || !strings.Contains(a.asked[0], "holds .envrc") || idx.Stats().Fallbacks != 1 {
+			t.Fatalf("expected the actual rule after rescan: %v, %+v", a.asked, idx.Stats())
+		}
 	})
-	time.Sleep(25 * time.Millisecond)
 
 	indexed, reference, idxCap, refCap := newPairGuards(t, "")
 	for _, tc := range []struct {
@@ -133,15 +151,12 @@ func TestGuardDifferentialEquivalenceSyntheticAndMutations(t *testing.T) {
 	} {
 		assertPairAllow(t, "initial", indexed, reference, idxCap, refCap, root, tc.rel, tc.entry, false)
 	}
-	// Repeat on a refused guarded dir ("nested") — noteAllowedEntryMutation
-	// intentionally evicts allowed entry=true dirs like "clean" — and also
-	// verify direct holds() hit on "clean".
+	// Authorizing a name change does not mean it happened.
+	before := indexed.Stats()
+	assertPairAllow(t, "repeat-clean", indexed, reference, idxCap, refCap, root, "clean", true, false)
 	assertPairAllow(t, "repeat-nested", indexed, reference, idxCap, refCap, root, "nested", true, false)
-	if _, ok := indexed.holds(root, "clean"); ok {
-		t.Fatalf("clean unexpectedly matched")
-	}
-	if indexed.Stats().Hits == 0 {
-		t.Fatalf("expected steady-state index hit, stats=%+v", indexed.Stats())
+	if got := indexed.Stats(); got.Hits-before.Hits != 2 {
+		t.Fatalf("expected two warm Allow hits, before=%+v after=%+v", before, got)
 	}
 
 	// Immediate 0ms mutation inside a previously clean nested directory.
@@ -151,23 +166,23 @@ func TestGuardDifferentialEquivalenceSyntheticAndMutations(t *testing.T) {
 	must(os.Remove(mutFile))
 	assertPairAllow(t, "after-remove-envrc", indexed, reference, idxCap, refCap, root, "clean", true, false)
 
-	// Directory replaced by symlink must never reuse stale directory entry.
-	must(os.MkdirAll(filepath.Join(root, "swapdir"), 0o755))
-	must(os.WriteFile(filepath.Join(root, "swapdir", "ok.txt"), []byte("ok"), 0o644))
-	_ = os.Chtimes(filepath.Join(root, "swapdir"), oldTime, oldTime)
-	time.Sleep(25 * time.Millisecond)
+	// Dynamic rule update via ReloadRules bumps epoch and triggers fallback.
+	assertPairAllow(t, "before-reload", indexed, reference, idxCap, refCap, root, "policy", true, false)
+	beforeFallbacks := indexed.Stats().Fallbacks
+	indexed.Paths["Makefile"] = ""
+	reference.Paths["Makefile"] = ""
+	indexed.ReloadRules()
+	reference.ReloadRules()
+	assertPairAllow(t, "after-reload-rules", indexed, reference, idxCap, refCap, root, "policy", true, false)
+	if indexed.Stats().Fallbacks <= beforeFallbacks {
+		t.Fatalf("expected ReloadRules epoch mismatch fallback, stats=%+v", indexed.Stats())
+	}
+
+	// Directory replaced by symlink must never reuse a stale directory entry.
 	assertPairAllow(t, "swapdir-before", indexed, reference, idxCap, refCap, root, "swapdir", true, false)
 	must(os.Rename(filepath.Join(root, "swapdir"), filepath.Join(root, "swapdir-orig")))
 	must(os.Symlink(outside, filepath.Join(root, "swapdir")))
 	assertPairAllow(t, "swapdir-symlink", indexed, reference, idxCap, refCap, root, "swapdir", true, false)
-
-	// maxScan boundary and dynamic maxScan change.
-	oldMaxScan := maxScan
-	t.Cleanup(func() { maxScan = oldMaxScan })
-	maxScan = 3
-	assertPairAllow(t, "maxscan-3", indexed, reference, idxCap, refCap, root, "big", true, false)
-	maxScan = 100
-	assertPairAllow(t, "maxscan-100", indexed, reference, idxCap, refCap, root, "big", true, false)
 
 	// Windows host extension rules differential check.
 	oldWin := windowsHost
@@ -180,19 +195,6 @@ func TestGuardDifferentialEquivalenceSyntheticAndMutations(t *testing.T) {
 	assertPairAllow(t, "win-dir", winIdx, winRef, winIdxCap, winRefCap, winRoot, "docs", true, false)
 	assertPairAllow(t, "win-file", winIdx, winRef, winIdxCap, winRefCap, winRoot, "docs/note.lnk.", false, false)
 	windowsHost = oldWin
-
-	// Dynamic rule update via ReloadRules bumps epoch and triggers fallback.
-	_, _ = indexed.holds(root, "clean")
-	beforeFallbacks := indexed.Stats().Fallbacks
-	indexed.Paths["Makefile"] = ""
-	reference.Paths["Makefile"] = ""
-	must(os.WriteFile(filepath.Join(root, "clean", "Makefile"), []byte("all:"), 0o644))
-	indexed.ReloadRules()
-	reference.ReloadRules()
-	assertPairAllow(t, "after-reload-rules", indexed, reference, idxCap, refCap, root, "clean", true, false)
-	if indexed.Stats().Fallbacks <= beforeFallbacks {
-		t.Fatalf("expected ReloadRules epoch mismatch fallback, stats=%+v", indexed.Stats())
-	}
 
 	// Env rollback switch CAGE_GUARD_INDEX=0 disables indexing completely.
 	t.Setenv(EnvGuardIndex, "0")
@@ -243,31 +245,50 @@ func TestGuardDifferentialEquivalenceRealRepoTree(t *testing.T) {
 		t.Fatal("no repository directories collected")
 	}
 
-	indexed, reference, idxCap, refCap := newPairGuards(t, "")
-	for _, rel := range dirs {
-		assertPairAllow(t, "repo-dir-pass1", indexed, reference, idxCap, refCap, repoRoot, rel, true, false)
-	}
-	for _, rel := range files {
-		assertPairAllow(t, "repo-file-pass1", indexed, reference, idxCap, refCap, repoRoot, rel, false, false)
-	}
-	// Pass 2 measures steady-state hits and fallback rate across the same real tree.
-	statsAfterCold := indexed.Stats()
-	for _, rel := range dirs {
-		assertPairAllow(t, "repo-dir-pass2", indexed, reference, idxCap, refCap, repoRoot, rel, true, false)
-	}
-	statsAfterWarm := indexed.Stats()
-	if statsAfterWarm.Mismatches != 0 {
-		t.Fatalf("real repo differential mismatch: %+v", statsAfterWarm)
-	}
-	warmHits := statsAfterWarm.Hits - statsAfterCold.Hits
-	warmFallbacks := statsAfterWarm.Fallbacks - statsAfterCold.Fallbacks
-	warmTotal := warmHits + warmFallbacks + (statsAfterWarm.Misses - statsAfterCold.Misses)
-	if warmTotal == 0 {
-		t.Fatalf("no warm lookups recorded: cold=%+v warm=%+v", statsAfterCold, statsAfterWarm)
-	}
-	warmFallbackRate := float64(warmFallbacks) / float64(warmTotal)
-	if warmFallbackRate >= 0.01 {
-		t.Fatalf("steady-state fallback rate %.4f >= 0.01 (hits=%d fallbacks=%d cold=%+v warm=%+v)", warmFallbackRate, warmHits, warmFallbacks, statsAfterCold, statsAfterWarm)
+	for _, verify := range []bool{false, true} {
+		t.Run(fmt.Sprintf("verify=%t", verify), func(t *testing.T) {
+			t.Setenv(EnvGuardVerify, "0")
+			indexed, reference, idxCap, refCap := newPairGuards(t, "")
+			indexed.VerifyHits = verify
+			for _, rel := range dirs {
+				assertPairAllow(t, "repo-dir-pass1", indexed, reference, idxCap, refCap, repoRoot, rel, true, false)
+			}
+			for _, rel := range files {
+				assertPairAllow(t, "repo-file-pass1", indexed, reference, idxCap, refCap, repoRoot, rel, false, false)
+			}
+			// Pass 2 measures steady-state hits and fallback rate across the same real tree.
+			statsAfterCold := indexed.Stats()
+			for _, rel := range dirs {
+				assertPairAllow(t, "repo-dir-pass2", indexed, reference, idxCap, refCap, repoRoot, rel, true, false)
+			}
+			statsAfterWarm := indexed.Stats()
+			if statsAfterWarm.Mismatches != 0 {
+				t.Fatalf("real repo differential mismatch: %+v", statsAfterWarm)
+			}
+			warmHits := statsAfterWarm.Hits - statsAfterCold.Hits
+			warmFallbacks := statsAfterWarm.Fallbacks - statsAfterCold.Fallbacks
+			warmTotal := warmHits + warmFallbacks + (statsAfterWarm.Misses - statsAfterCold.Misses)
+			if warmTotal == 0 {
+				t.Fatalf("no warm lookups recorded: cold=%+v warm=%+v", statsAfterCold, statsAfterWarm)
+			}
+			warmFallbackRate := float64(warmFallbacks) / float64(warmTotal)
+			if indexed.idxBytes <= 0 || indexed.idxBytes > maxIndexBytes {
+				t.Fatalf("unexpected index budget: %d", indexed.idxBytes)
+			}
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			budget := indexed.idxBytes
+			indexed.ResetIndex()
+			runtime.GC()
+			runtime.ReadMemStats(&after)
+			runtime.KeepAlive(indexed)
+			t.Logf("warm Allow: hits=%d fallbacks=%d lookups=%d accounted=%d B heap change on reset=%d B",
+				warmHits, warmFallbacks, warmTotal, budget, int64(after.HeapAlloc)-int64(before.HeapAlloc))
+			if warmFallbackRate >= 0.01 || float64(warmHits)/float64(warmTotal) <= 0.99 {
+				t.Fatalf("warm hits must exceed 99%% and fallbacks stay below 1%%: rate=%.4f (hits=%d fallbacks=%d cold=%+v warm=%+v)", warmFallbackRate, warmHits, warmFallbacks, statsAfterCold, statsAfterWarm)
+			}
+		})
 	}
 }
 
@@ -280,46 +301,143 @@ func TestGuardDisagreementFallsBackToFullWalkAndRebuilds(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(d, ".envrc"), []byte("export X=1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	oldTime := time.Now().Add(-time.Second)
-	_ = os.Chtimes(root, oldTime, oldTime)
-	_ = os.Chtimes(d, oldTime, oldTime)
+	time.Sleep(racyThreshold + 25*time.Millisecond)
 
-	g, err := Load(t.TempDir(), "mismatch-vm")
+	for _, verify := range []bool{false, true} {
+		t.Run(fmt.Sprintf("verify=%t", verify), func(t *testing.T) {
+			g, err := Load(t.TempDir(), "mismatch-vm")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(EnvGuardVerify, "0")
+			g.VerifyHits = verify
+			var asked, told []string
+			g.Ask = func(_ context.Context, _, msg string) (bool, bool) {
+				asked = append(asked, msg)
+				return false, true
+			}
+			g.Tell = func(_, msg string) {
+				told = append(told, msg)
+			}
+
+			// Corrupt only the cached conclusion, leaving the directory stamps intact.
+			_, _ = g.holds(root, "d", g.loadRules())
+			entry := g.lookupIndex(root, "d")
+			if entry == nil || entry.found.rule != ".envrc" {
+				t.Fatalf("expected valid hit entry before poisoning, got %+v", entry)
+			}
+			poisoned := *entry
+			poisoned.found = hit{}
+			if verify {
+				// The full verification path also detects a self-consistent but wrong record.
+				poisoned.matched = ""
+			}
+			g.storeIndex(root, "d", &poisoned)
+
+			if g.Allow(root, "d", true) {
+				t.Fatal("poisoned index entry allowed a guarded directory write")
+			}
+			if len(asked) != 1 || len(told) != 1 {
+				t.Fatalf("expected Ask once and Tell once, got asked=%d told=%d", len(asked), len(told))
+			}
+			if stats := g.Stats(); stats.Mismatches != 1 || stats.Fallbacks != 1 {
+				t.Fatalf("expected one mismatch and fallback, got %+v", stats)
+			}
+			if g.lookupIndex(root, "d") != nil {
+				t.Fatal("poisoned index was not cleared after mismatch")
+			}
+			if g.Allow(root, "d", true) || g.lookupIndex(root, "d") == nil {
+				t.Fatal("next lookup did not rebuild the index and preserve the refusal")
+			}
+		})
+	}
+}
+
+func TestGuardReloadWhileAsking(t *testing.T) {
+	a := &asker{answers: []bool{false}}
+	g := a.guard(t, "")
+	ask := g.Ask
+	g.Ask = func(context.Context, string, string) (bool, bool) {
+		g.Paths[".envrc"] = "Updated policy"
+		g.ReloadRules()
+		return true, true
+	}
+	if g.Allow("/p", ".envrc", false) {
+		t.Error("an old dialog authorized a write under the new policy")
+	}
+	g.Ask = ask
+	if g.Allow("/p", ".envrc", false) || len(a.asked) != 1 || !strings.Contains(a.asked[0], "Updated policy") {
+		t.Fatalf("new policy did not ask again: %v", a.asked)
+	}
+}
+
+func TestGuardReloadSnapshot(t *testing.T) {
+	g := (&asker{}).guard(t, "")
+	g.Ask = func(_ context.Context, _, msg string) (bool, bool) {
+		if !strings.Contains(msg, "change .config/mise.toml") {
+			t.Errorf("overlapping rules selected inconsistently: %s", msg)
+		}
+		return true, true
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 100 {
+			g.Allow(fmt.Sprint(i), ".config/mise.toml", false)
+		}
+	})
+	for i := range 100 {
+		g.Paths[".config/mise.toml"] = fmt.Sprint(i)
+		g.ReloadRules()
+	}
+	wg.Wait()
+}
+
+func TestGuardIncompleteScanAsks(t *testing.T) {
+	a := &asker{answers: []bool{true, false}}
+	g := a.guard(t, "")
+	root := filepath.Join(t.TempDir(), "unavailable")
+	if !g.Allow(root, "d", true) || g.Allow(root, "d", true) || len(a.asked) != 2 {
+		t.Fatalf("an unreadable share must ask each time: %+v", a.asked)
+	}
+	if !strings.Contains(a.asked[0], "once?") || strings.Contains(a.asked[0], "Until the VM stops") {
+		t.Fatalf("unexpected one-time prompt: %q", a.asked[0])
+	}
+	if g.Stats().Fallbacks != 2 {
+		t.Fatalf("incomplete scans must count as fallbacks: %+v", g.Stats())
+	}
+}
+
+func TestGuardDefaultIndexTracksNestedChanges(t *testing.T) {
+	t.Setenv(EnvGuardVerify, "0")
+	root := t.TempDir()
+	rel := " outer/dir"
+	sub := filepath.Join(root, rel, "deep")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "plain"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.Stat(sub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.VerifyHits = true
-	var asked, told []string
-	g.Ask = func(_ context.Context, _, msg string) (bool, bool) {
-		asked = append(asked, msg)
-		return false, true
+	a := &asker{answers: []bool{false}}
+	g := a.guard(t, "")
+	if !g.Allow(root, rel, true) || g.Stats().Fallbacks != 1 {
+		t.Fatalf("fresh stamps did not force a walk: %+v", g.Stats())
 	}
-	g.Tell = func(_, msg string) {
-		told = append(told, msg)
+	time.Sleep(racyThreshold + 25*time.Millisecond)
+	if !g.Allow(root, rel, true) || !g.Allow(root, rel, true) || g.Stats().Hits != 1 {
+		t.Fatalf("stable directory was not reused: %+v", g.Stats())
 	}
-
-	// Warm once so we can capture valid stamps, then inject a poisoned hasHit=false entry.
-	_, _ = g.holds(root, "d")
-	entry, ok := g.lookupIndex(root, "d")
-	if !ok || !entry.hasHit {
-		t.Fatalf("expected valid hit entry before poisoning, got ok=%t entry=%+v", ok, entry)
+	if err := os.Rename(filepath.Join(sub, "plain"), filepath.Join(sub, ".envrc")); err != nil {
+		t.Fatal(err)
 	}
-	poisoned := *entry
-	poisoned.hasHit = false
-	poisoned.rule = ""
-	poisoned.racy = false
-	g.storeIndex(root, "d", &poisoned)
-
-	if g.Allow(root, "d", true) {
-		t.Fatal("poisoned index entry allowed a guarded directory write")
+	if err := os.Chtimes(sub, old.ModTime(), old.ModTime()); err != nil {
+		t.Fatal(err)
 	}
-	if len(asked) != 1 || len(told) != 1 {
-		t.Fatalf("expected Ask once and Tell once, got asked=%d told=%d", len(asked), len(told))
-	}
-	if g.Stats().Mismatches != 1 {
-		t.Fatalf("expected Mismatches=1, got %+v", g.Stats())
-	}
-	if _, stillPresent := g.lookupIndex(root, "d"); stillPresent {
-		t.Fatal("poisoned index was not cleared after mismatch")
+	if g.Allow(root, rel, true) || len(a.asked) != 1 || !strings.Contains(a.asked[0], ".envrc") || g.Stats().Fallbacks != 2 {
+		t.Fatalf("change after restoring mtime: asked=%+v stats=%+v", a.asked, g.Stats())
 	}
 }

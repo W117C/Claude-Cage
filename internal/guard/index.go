@@ -1,10 +1,10 @@
 package guard
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,61 +18,71 @@ const (
 	// EnvGuardVerify enables double-checking indexed hits against a full walk.
 	EnvGuardVerify = "CAGE_GUARD_VERIFY"
 
-	// racyThreshold guards against same-tick updates on coarse filesystems
-	// (such as Linux 4ms CLOCK_REALTIME_COARSE timestamps).
-	racyThreshold         = 20 * time.Millisecond
+	// Never trust a change time from the same tick as a scan, even at 2s resolution.
+	racyThreshold         = 2 * time.Second
 	maxIndexedRoots       = 32
 	maxIndexedDirsPerRoot = 4096
-	maxStampedDirs        = 512
+	maxStampedDirs        = 2048
+	maxIndexBytes         = 4 << 20
 )
 
-type fileStamp struct {
-	mode      os.FileMode
-	size      int64
-	mtimeNano int64
-	extra     platformStamp
-}
-
-func makeFileStamp(fi os.FileInfo) (fileStamp, int64) {
-	mt := fi.ModTime().UnixNano()
-	extra, ct := readPlatformStamp(fi)
-	maxT := mt
-	if ct > maxT {
-		maxT = ct
-	}
-	return fileStamp{
-		mode:      fi.Mode(),
-		size:      fi.Size(),
-		mtimeNano: mt,
-		extra:     extra,
-	}, maxT
+type platformStamp struct {
+	dev, ino, nlink uint64
+	ctimeNano       int64
 }
 
 type dirStamp struct {
-	rel   string // "" means the share root itself; otherwise slash-separated path under root
-	stamp fileStamp
+	rel             string
+	mode            os.FileMode
+	size, mtimeNano int64
+	platformStamp
+}
+
+func directoryStamp(r *os.Root, rel string) (dirStamp, bool) {
+	fi, err := r.Lstat(rel)
+	if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+		return dirStamp{}, false
+	}
+	st := readPlatformStamp(r, rel, fi)
+	return dirStamp{rel, fi.Mode(), fi.Size(), fi.ModTime().UnixNano(), st}, st.dev != 0 && st.ino != 0 && st.ctimeNano > 0
 }
 
 type dirIndexEntry struct {
 	epoch       uint64
 	maxScan     int
 	windowsHost bool
-	hasHit      bool
-	rule        string
-	kind        kind
-	seen        int
-	racy        bool
-	stamps      []dirStamp
+	walkResult
+	stamps []dirStamp
+	bytes  int
 }
 
-func (e *dirIndexEntry) toHit(rel string) (hit, bool) {
-	if !e.hasHit {
-		return hit{}, false
+func (e *dirIndexEntry) valid(r *os.Root, rel string, epoch uint64) bool {
+	if e.epoch != epoch || e.maxScan != maxScan || e.windowsHost != windowsHost || len(e.stamps) == 0 {
+		return false
 	}
-	if e.kind == kindTooBig {
-		return hit{e.rule, kindTooBig, "b:" + strings.Join(foldAll(rel), "/")}, true
+	var prefix string
+	for i, expected := range e.stamps {
+		if prefix != "" {
+			var ok bool
+			expected.rel, ok = strings.CutPrefix(expected.rel, prefix)
+			if !ok {
+				return false
+			}
+		}
+		if current, ok := directoryStamp(r, expected.rel); !ok || current != expected {
+			return false
+		}
+		// The remaining stamps are descendants. Resolve their common parent once.
+		if prefix == "" && rel != "." && expected.rel == rel && i+1 < len(e.stamps) {
+			sub, err := r.OpenRoot(rel)
+			if err != nil {
+				return false
+			}
+			defer sub.Close()
+			r, prefix = sub, rel+"/"
+		}
 	}
-	return hit{e.rule, kindInside, "i:" + strings.Join(foldAll(rel), "/")}, true
+	return true
 }
 
 type rootIndex struct {
@@ -157,263 +167,222 @@ func (g *Guard) Stats() IndexStats {
 func (g *Guard) ResetIndex() {
 	g.idxMu.Lock()
 	g.idx = nil
+	g.idxBytes = 0
 	g.idxMu.Unlock()
 }
 
-// ReloadRules recompiles g.Paths and bumps the rule epoch so stale index
-// entries fall back to full scans on their next lookup.
-func (g *Guard) ReloadRules() {
-	g.rulesMu.Lock()
-	g.rules = compileRules(g.Paths)
-	g.rulesLoaded = true
-	g.ruleEpoch.Add(1)
-	g.rulesMu.Unlock()
-}
-
-func validateStamps(root string, stamps []dirStamp) bool {
-	if len(stamps) == 0 {
-		return false
-	}
-	for _, ds := range stamps {
-		target := root
-		if ds.rel != "" {
-			target = filepath.Join(root, filepath.FromSlash(ds.rel))
-		}
-		fi, err := os.Lstat(target)
-		if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
-			return false
-		}
-		cur, _ := makeFileStamp(fi)
-		if cur != ds.stamp {
-			return false
-		}
-	}
-	return true
-}
-
-func (g *Guard) lookupIndex(root, rel string) (*dirIndexEntry, bool) {
+func (g *Guard) lookupIndex(root, rel string) *dirIndexEntry {
 	g.idxMu.RLock()
-	ri := g.idx[root]
-	if ri == nil {
-		g.idxMu.RUnlock()
-		return nil, false
+	defer g.idxMu.RUnlock()
+	if ri := g.idx[root]; ri != nil {
+		return ri.entries[rel]
 	}
-	entry, ok := ri.entries[rel]
-	g.idxMu.RUnlock()
-	return entry, ok
+	return nil
 }
 
 func (g *Guard) storeIndex(root, rel string, entry *dirIndexEntry) {
+	g.idxMu.Lock()
+	defer g.idxMu.Unlock()
+	ri := g.idx[root]
+	if ri != nil {
+		if old := ri.entries[rel]; old != nil {
+			g.idxBytes -= old.bytes
+			delete(ri.entries, rel)
+		}
+	}
 	if entry == nil {
 		return
 	}
-	g.idxMu.Lock()
-	defer g.idxMu.Unlock()
-	if g.idx == nil {
-		g.idx = map[string]*rootIndex{}
+	if g.idxBytes+entry.bytes > maxIndexBytes || (ri == nil && len(g.idx) >= maxIndexedRoots) ||
+		(ri != nil && len(ri.entries) >= maxIndexedDirsPerRoot) {
+		g.idx, g.idxBytes, ri = nil, 0, nil
 	}
-	ri := g.idx[root]
 	if ri == nil {
-		if len(g.idx) >= maxIndexedRoots {
-			for k := range g.idx {
-				delete(g.idx, k)
-				break
-			}
+		if g.idx == nil {
+			g.idx = make(map[string]*rootIndex)
 		}
-		ri = &rootIndex{entries: map[string]*dirIndexEntry{}}
+		ri = &rootIndex{entries: make(map[string]*dirIndexEntry)}
 		g.idx[root] = ri
 	}
-	if _, exists := ri.entries[rel]; !exists && len(ri.entries) >= maxIndexedDirsPerRoot {
-		for k := range ri.entries {
-			delete(ri.entries, k)
-			break
-		}
-	}
 	ri.entries[rel] = entry
+	g.idxBytes += entry.bytes
 }
 
-func (g *Guard) holdsIndexed(root, rel string) (hit, bool) {
-	if !g.indexEnabled() {
-		return g.holdsWalk(root, rel)
-	}
-	_ = g.loadRules()
-	epoch := g.ruleEpoch.Load()
-	if !fs.ValidPath(rel) {
-		g.recordFallback()
-		return g.holdsWalk(root, rel)
-	}
-	if entry, existed := g.lookupIndex(root, rel); existed && entry != nil {
-		if entry.epoch == epoch && entry.maxScan == maxScan && entry.windowsHost == windowsHost && !entry.racy && validateStamps(root, entry.stamps) {
-			cachedHit, cachedOK := entry.toHit(rel)
-			if g.verifyEnabled() {
-				walkHit, walkOK := g.holdsWalk(root, rel)
-				if cachedOK != walkOK || cachedHit != walkHit {
-					g.recordMismatch()
-					g.ResetIndex()
-					if g.Tell != nil {
-						g.Tell("agent-vm: "+g.VM, fmt.Sprintf("Guard index mismatch on %s in %s; rebuilt index and used full scan.", rel, root))
-					}
-					return walkHit, walkOK
-				}
-			}
-			g.recordHit()
-			return cachedHit, cachedOK
+func unchecked(rel string) hit {
+	return hit{"an unchecked folder", kindUnchecked, "u:" + rel}
+}
+
+// Allow runs before a mutation. Revalidate what actually changed, including host
+// edits, using the same rooted handle for metadata and any subsequent full walk.
+func (g *Guard) holds(root, rel string, rules *ruleSet) (hit, bool) {
+	useIndex := g.indexEnabled()
+	if !fs.ValidPath(rel) || (windowsHost && strings.Contains(rel, "\\")) {
+		if useIndex {
+			g.recordFallback()
 		}
-		g.recordFallback()
-	} else {
-		g.recordMiss()
+		return unchecked(rel), true
 	}
-	found, ok, newEntry := g.holdsScan(root, rel, epoch)
-	if newEntry != nil {
-		g.storeIndex(root, rel, newEntry)
-	}
-	return found, ok
-}
-
-func (g *Guard) holdsScan(root, rel string, epoch uint64) (hit, bool, *dirIndexEntry) {
-	scanStart := time.Now()
 	r, err := os.OpenRoot(root)
 	if err != nil {
-		return hit{}, false, nil
+		if useIndex {
+			g.recordFallback()
+		}
+		return unchecked(rel), true
 	}
 	defer r.Close()
-
-	indexable := true
-	var stamps []dirStamp
-	var maxStampTimeNano int64
-	addStamp := func(stampRel string, fi os.FileInfo) {
-		if !indexable {
-			return
-		}
-		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() || len(stamps) >= maxStampedDirs {
-			indexable = false
-			return
-		}
-		st, maxT := makeFileStamp(fi)
-		if maxT > maxStampTimeNano {
-			maxStampTimeNano = maxT
-		}
-		stamps = append(stamps, dirStamp{rel: stampRel, stamp: st})
+	var prev *dirIndexEntry
+	if useIndex {
+		prev = g.lookupIndex(root, rel)
 	}
-
-	if rootFi, lerr := os.Lstat(root); lerr == nil && rootFi.IsDir() && rootFi.Mode()&os.ModeSymlink == 0 {
-		addStamp("", rootFi)
-	} else {
-		indexable = false
-	}
-
-	if rel != "." && indexable {
-		parts := strings.Split(rel, "/")
-		for i := 1; i < len(parts); i++ {
-			prefix := strings.Join(parts[:i], "/")
-			pfi, perr := r.Lstat(prefix)
-			if perr != nil || !pfi.IsDir() || pfi.Mode()&os.ModeSymlink != 0 {
-				indexable = false
-				break
+	if prev != nil && prev.valid(r, rel, rules.epoch) {
+		consistent := prev.consistent(rules, rel)
+		if !consistent || g.verifyEnabled() {
+			actual := rules.walk(r, rel, nil).found
+			if !consistent || actual != prev.found {
+				g.recordMismatch()
+				g.recordFallback()
+				g.ResetIndex()
+				if g.Tell != nil {
+					g.Tell("agent-vm: "+g.VM, fmt.Sprintf("Guard index mismatch on %s in %s; cleared index and used full scan.", shown(rel), root))
+				}
+				return actual, actual.rule != ""
 			}
-			addStamp(prefix, pfi)
 		}
+		g.recordHit()
+		return prev.found, prev.found.rule != ""
 	}
 
 	fi, err := r.Lstat(rel)
 	if err != nil || !fi.IsDir() {
-		return hit{}, false, nil
+		// Creating a new name or moving a file needs no subtree scan.
+		uncertain := err != nil && !errors.Is(err, os.ErrNotExist)
+		if useIndex && (prev != nil || uncertain) {
+			g.storeIndex(root, rel, nil)
+			g.recordFallback()
+		}
+		if uncertain {
+			return unchecked(rel), true
+		}
+		return hit{}, false
 	}
-	addStamp(rel, fi)
+	if !useIndex {
+		h := rules.walk(r, rel, nil).found
+		return h, h.rule != ""
+	}
+	h, next := rules.scan(r, root, rel)
+	if prev != nil || next == nil {
+		g.recordFallback()
+	} else {
+		g.recordMiss()
+	}
+	g.storeIndex(root, rel, next)
+	return h, h.rule != ""
+}
 
-	var found hit
-	seen := 0
-	_ = fs.WalkDir(r.FS(), rel, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == rel {
-			if err != nil {
-				indexable = false
+func (rules *ruleSet) scan(r *os.Root, root, rel string) (hit, *dirIndexEntry) {
+	f, err := r.Open(".")
+	if err != nil {
+		return rules.walk(r, rel, nil).found, nil
+	}
+	ok := indexableVolume(f)
+	f.Close()
+	if !ok {
+		return rules.walk(r, rel, nil).found, nil
+	}
+
+	cutoff := time.Now().Add(-racyThreshold).UnixNano()
+	e := &dirIndexEntry{epoch: rules.epoch, maxScan: maxScan, windowsHost: windowsHost}
+	// Include the path strings as well as a conservative allowance for maps and slice capacity.
+	e.bytes = 384 + len(root) + len(rel)
+	add := func(p string) {
+		if e == nil {
+			return
+		}
+		stamp, ok := directoryStamp(r, p)
+		if !ok || stamp.ctimeNano >= cutoff || len(e.stamps) >= maxStampedDirs ||
+			(len(e.stamps) > 0 && stamp.dev != e.stamps[0].dev) {
+			e = nil
+			return
+		}
+		e.stamps = append(e.stamps, stamp)
+		e.bytes += len(p)
+	}
+	add(".")
+	if rel != "." {
+		for i := range rel {
+			if rel[i] == '/' {
+				add(rel[:i])
+			}
+		}
+		add(rel)
+	}
+	result := rules.walk(r, rel, add)
+	if e == nil || result.found.kind == kindUnchecked {
+		return result.found, nil
+	}
+	e.walkResult = result
+	e.bytes += 96*cap(e.stamps) + len(e.found.key) + len(e.found.rule) + len(e.matched)
+	if e.bytes > maxIndexBytes {
+		return result.found, nil
+	}
+	return result.found, e
+}
+
+type walkResult struct {
+	found   hit
+	seen    int
+	matched string
+}
+
+func tooBig(rel string) hit {
+	return hit{fmt.Sprintf("a folder with more than %d entries", maxScan), kindTooBig, "b:" + strings.Join(foldAll(rel), "/")}
+}
+
+func inside(rel, rule string) hit {
+	return hit{rule, kindInside, "i:" + strings.Join(foldAll(rel), "/")}
+}
+
+// Check the conclusion against what stopped the scan, even without VerifyHits.
+func (w walkResult) consistent(rules *ruleSet, rel string) bool {
+	if w.seen > maxScan {
+		return w.seen == maxScan+1 && w.matched == "" && w.found == tooBig(rel)
+	}
+	if w.matched == "" {
+		return w.found == (hit{})
+	}
+	m, ok := rules.match(w.matched, false)
+	return ok && w.found == inside(rel, m.rule)
+}
+
+// The full walk is also the reference for verification and the index-off switch.
+func (rules *ruleSet) walk(r *os.Root, rel string, add func(string)) walkResult {
+	var result walkResult
+	err := fs.WalkDir(r.FS(), rel, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == rel {
+			if !d.IsDir() {
+				return fs.ErrInvalid
 			}
 			return nil
 		}
-		if seen++; seen > maxScan {
-			found = hit{fmt.Sprintf("a folder with more than %d entries", maxScan), kindTooBig, "b:" + strings.Join(foldAll(rel), "/")}
+		if result.seen++; result.seen > maxScan {
+			result.found = tooBig(rel)
 			return fs.SkipAll
 		}
-		if m, ok := g.match(p, false); ok {
-			found = hit{m.rule, kindInside, "i:" + strings.Join(foldAll(rel), "/")}
+		if m, ok := rules.match(p, false); ok {
+			result.matched = p
+			result.found = inside(rel, m.rule)
 			return fs.SkipAll
 		}
-		if d.IsDir() && indexable {
-			if len(stamps) >= maxStampedDirs {
-				indexable = false
-			} else if info, infoErr := d.Info(); infoErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-				addStamp(p, info)
-			} else {
-				indexable = false
-			}
+		if d.IsDir() && add != nil {
+			add(p)
 		}
 		return nil
 	})
-	if !indexable {
-		return found, found.rule != "", nil
+	if err != nil {
+		result.found = unchecked(rel)
 	}
-	racy := scanStart.UnixNano()-maxStampTimeNano < int64(racyThreshold)
-	entry := &dirIndexEntry{
-		epoch:       epoch,
-		maxScan:     maxScan,
-		windowsHost: windowsHost,
-		hasHit:      found.rule != "",
-		rule:        found.rule,
-		kind:        found.kind,
-		seen:        seen,
-		racy:        racy,
-		stamps:      stamps,
-	}
-	return found, found.rule != "", entry
-}
-
-func (g *Guard) noteAllowedEntryMutation(root, rel string, guardedHit bool) {
-	c := clean(rel)
-	if c == "" {
-		c = "."
-	}
-	g.idxMu.Lock()
-	defer g.idxMu.Unlock()
-	ri := g.idx[root]
-	if ri == nil {
-		return
-	}
-	if guardedHit {
-		delete(ri.entries, ".")
-		delete(ri.entries, c)
-		if c != "." {
-			parts := strings.Split(c, "/")
-			for i := 1; i < len(parts); i++ {
-				delete(ri.entries, strings.Join(parts[:i], "/"))
-			}
-			prefix := c + "/"
-			for k := range ri.entries {
-				if strings.HasPrefix(k, prefix) {
-					delete(ri.entries, k)
-				}
-			}
-		} else {
-			clear(ri.entries)
-		}
-		return
-	}
-	delete(ri.entries, c)
-	if c != "." {
-		prefix := c + "/"
-		for k := range ri.entries {
-			if strings.HasPrefix(k, prefix) {
-				delete(ri.entries, k)
-			}
-		}
-		parts := strings.Split(c, "/")
-		for i := 1; i < len(parts); i++ {
-			anc := strings.Join(parts[:i], "/")
-			if e := ri.entries[anc]; e != nil && !e.hasHit && e.seen >= maxScan-1 {
-				delete(ri.entries, anc)
-			}
-		}
-	}
-	if e := ri.entries["."]; e != nil && !e.hasHit && e.seen >= maxScan-1 {
-		delete(ri.entries, ".")
-	}
+	return result
 }

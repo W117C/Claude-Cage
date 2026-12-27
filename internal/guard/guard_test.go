@@ -77,7 +77,7 @@ func TestList(t *testing.T) {
 	if !strings.Contains(a.asked[0], "You asked agent-vm to guard it") {
 		t.Errorf("question: %q", a.asked[0])
 	}
-	if _, ok := g.match("app/scripts/deploy.sh", false); !ok {
+	if _, ok := g.loadRules().match("app/scripts/deploy.sh", false); !ok {
 		t.Error("a path with folders")
 	}
 }

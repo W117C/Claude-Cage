@@ -46,7 +46,8 @@ CGO_ENABLED ?= 1
 else
 CGO_ENABLED ?= 0
 endif
-GO_BUILD := CGO_ENABLED=$(CGO_ENABLED) $(GO) build -trimpath -tags $(TAGS) -ldflags "$(LDFLAGS)"
+RELEASE_FLAGS := -trimpath -tags $(TAGS) -ldflags "$(LDFLAGS)"
+GO_BUILD := CGO_ENABLED=$(CGO_ENABLED) $(GO) build $(RELEASE_FLAGS)
 
 .PHONY: all limactl assets test test-go check-windows test-third-party fuzz clean
 
@@ -115,6 +116,10 @@ assets:
 	rm -rf $(ASSETS)/templates && cp -R third_party/lima/templates $(ASSETS)/templates
 
 test: test-go
+
+.PHONY: bench-guard
+bench-guard:
+	CGO_ENABLED=$(CGO_ENABLED) $(GO) test $(RELEASE_FLAGS) -run '^$$' -bench '^BenchmarkGuardHolds$$' -benchmem ./internal/guard
 
 test-go:
 	$(GO) test -tags $(TAGS) . ./cmd/... ./internal/... github.com/Lee-xeo/Claude-Cage/shared/...
