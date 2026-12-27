@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -130,9 +131,22 @@ type Guard struct {
 	Ask func(ctx context.Context, title, msg string) (allow, ok bool)
 	// Tell says something without waiting (a refusal no one was asked).
 	Tell func(title, msg string)
+	// DisableIndex forces full directory walks instead of using the directory index.
+	DisableIndex bool
+	// VerifyHits cross-checks every indexed hit against a full walk.
+	VerifyHits bool
 
-	rulesOnce sync.Once
-	rules     []rule
+	rulesMu     sync.RWMutex
+	rulesLoaded bool
+	rules       []rule
+	ruleEpoch   atomic.Uint64
+
+	idxMu         sync.RWMutex
+	idx           map[string]*rootIndex
+	idxHits       atomic.Uint64
+	idxMisses     atomic.Uint64
+	idxFallbacks  atomic.Uint64
+	idxMismatches atomic.Uint64
 
 	askMu     sync.Mutex // one question at a time
 	mu        sync.Mutex // protects what follows
@@ -214,16 +228,36 @@ func foldAll(p string) []string {
 	return comps
 }
 
-func (g *Guard) loadRules() []rule {
-	g.rulesOnce.Do(func() {
-		for p := range g.Paths {
-			if ext, ok := strings.CutPrefix(p, "*."); ok && !strings.Contains(ext, "/") {
-				g.rules = append(g.rules, rule{path: p, ext: foldAll("." + ext)[0]})
-				continue
-			}
-			g.rules = append(g.rules, rule{path: p, comps: foldAll(p)})
+func compileRules(paths map[string]string) []rule {
+	rules := make([]rule, 0, len(paths))
+	for p := range paths {
+		if ext, ok := strings.CutPrefix(p, "*."); ok && !strings.Contains(ext, "/") {
+			rules = append(rules, rule{path: p, ext: foldAll("." + ext)[0]})
+			continue
 		}
-	})
+		rules = append(rules, rule{path: p, comps: foldAll(p)})
+	}
+	return rules
+}
+
+func (g *Guard) loadRules() []rule {
+	g.rulesMu.RLock()
+	if g.rulesLoaded {
+		rules := g.rules
+		g.rulesMu.RUnlock()
+		return rules
+	}
+	g.rulesMu.RUnlock()
+
+	g.rulesMu.Lock()
+	defer g.rulesMu.Unlock()
+	if !g.rulesLoaded {
+		g.rules = compileRules(g.Paths)
+		g.rulesLoaded = true
+		if g.ruleEpoch.Load() == 0 {
+			g.ruleEpoch.Store(1)
+		}
+	}
 	return g.rules
 }
 
@@ -295,6 +329,10 @@ func equal(a, b []string) bool {
 // has one within maxScan entries; a folder with more is a hit of its own, as
 // it may hold one. Nothing outside root is looked at.
 func (g *Guard) holds(root, rel string) (hit, bool) {
+	return g.holdsIndexed(root, rel)
+}
+
+func (g *Guard) holdsWalk(root, rel string) (hit, bool) {
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return hit{}, false
@@ -332,16 +370,25 @@ func (g *Guard) Allow(root, rel string, entry bool) bool {
 		h, ok = g.holds(root, rel)
 	}
 	if !ok {
+		if entry {
+			g.noteAllowedEntryMutation(root, rel, false)
+		}
 		return true
 	}
 	key := root + "/" + h.key
 	if allow, decided := g.decided(key); decided {
+		if allow && entry {
+			g.noteAllowedEntryMutation(root, rel, true)
+		}
 		return allow
 	}
 	g.askMu.Lock()
 	defer g.askMu.Unlock()
 	// Another share may have asked meanwhile.
 	if allow, decided := g.decided(key); decided {
+		if allow && entry {
+			g.noteAllowedEntryMutation(root, rel, true)
+		}
 		return allow
 	}
 
@@ -360,15 +407,20 @@ func (g *Guard) Allow(root, rel string, entry bool) bool {
 		g.Tell(title, fmt.Sprintf("Refused: the VM wanted to change %s in %s, and no dialog could ask you.", h.rule, root))
 	}
 
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	if allow {
+		g.mu.Lock()
 		if g.allowed == nil {
 			g.allowed = map[string]bool{}
 		}
 		g.allowed[key] = true
+		g.mu.Unlock()
+		if entry {
+			g.noteAllowedEntryMutation(root, rel, true)
+		}
 		return true
 	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	now := g.time()
 	if g.denied == nil {
 		g.denied = map[string]time.Time{}

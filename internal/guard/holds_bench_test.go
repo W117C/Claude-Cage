@@ -31,6 +31,26 @@ func BenchmarkGuardHolds(b *testing.B) {
 	for _, n := range []int{1000, 5000, 25000} {
 		root := makeHoldRoot(b, n)
 		b.Run(fmt.Sprintf("entries=%d", n), func(b *testing.B) {
+			// Warm the index once so the benchmark measures steady-state lookup.
+			_, _ = g.holds(root, "d")
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_, _ = g.holds(root, "d")
+			}
+		})
+	}
+}
+
+func BenchmarkGuardHoldsWalk(b *testing.B) {
+	g, err := Load(b.TempDir(), "bench")
+	if err != nil {
+		b.Fatal(err)
+	}
+	g.DisableIndex = true
+	for _, n := range []int{1000, 5000, 25000} {
+		root := makeHoldRoot(b, n)
+		b.Run(fmt.Sprintf("entries=%d", n), func(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {

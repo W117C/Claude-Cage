@@ -106,3 +106,35 @@ func TestEnabledIgnoresTheProcessEnvironmentOfOtherRuns(t *testing.T) {
 		t.Fatal("an unset switch must read as off")
 	}
 }
+
+func TestGuardIndexMetricsCountersAndRates(t *testing.T) {
+	before := Snapshot()
+	RecordGuardIndexHit()
+	RecordGuardIndexHit()
+	RecordGuardIndexMiss()
+	RecordGuardIndexFallback()
+	RecordGuardIndexMismatch()
+	after := Snapshot()
+
+	if after.GuardIndexHitsTotal != before.GuardIndexHitsTotal+2 {
+		t.Fatalf("hits = %d, want %d", after.GuardIndexHitsTotal, before.GuardIndexHitsTotal+2)
+	}
+	if after.GuardIndexMissesTotal != before.GuardIndexMissesTotal+1 {
+		t.Fatalf("misses = %d, want %d", after.GuardIndexMissesTotal, before.GuardIndexMissesTotal+1)
+	}
+	if after.GuardIndexFallbackTotal != before.GuardIndexFallbackTotal+1 {
+		t.Fatalf("fallbacks = %d, want %d", after.GuardIndexFallbackTotal, before.GuardIndexFallbackTotal+1)
+	}
+	if after.GuardIndexMismatchTotal != before.GuardIndexMismatchTotal+1 {
+		t.Fatalf("mismatches = %d, want %d", after.GuardIndexMismatchTotal, before.GuardIndexMismatchTotal+1)
+	}
+	total := after.GuardIndexHitsTotal + after.GuardIndexMissesTotal + after.GuardIndexFallbackTotal
+	wantHitRate := float64(after.GuardIndexHitsTotal) / float64(total)
+	wantFallbackRate := float64(after.GuardIndexFallbackTotal) / float64(total)
+	if after.GuardIndexHitRate != wantHitRate {
+		t.Fatalf("hit rate = %v, want %v", after.GuardIndexHitRate, wantHitRate)
+	}
+	if after.GuardIndexFallbackRate != wantFallbackRate {
+		t.Fatalf("fallback rate = %v, want %v", after.GuardIndexFallbackRate, wantFallbackRate)
+	}
+}

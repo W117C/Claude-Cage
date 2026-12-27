@@ -15,6 +15,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,23 +40,64 @@ type Metrics struct {
 	Sys           uint64  `json:"sys"`
 	TotalAlloc    uint64  `json:"total_alloc"`
 	GoVersion     string  `json:"go_version"`
-	NumCPU        int     `json:"num_cpu"`
-	GCCPUFraction float64 `json:"gc_cpu_fraction"`
+	NumCPU                  int     `json:"num_cpu"`
+	GCCPUFraction           float64 `json:"gc_cpu_fraction"`
+	GuardIndexHitsTotal     uint64  `json:"guard_index_hits_total"`
+	GuardIndexMissesTotal   uint64  `json:"guard_index_misses_total"`
+	GuardIndexFallbackTotal uint64  `json:"guard_index_fallback_total"`
+	GuardIndexMismatchTotal uint64  `json:"guard_index_mismatch_total"`
+	GuardIndexHitRate       float64 `json:"guard_index_hit_rate"`
+	GuardIndexFallbackRate  float64 `json:"guard_index_fallback_rate"`
 }
+
+var (
+	guardIndexHits       atomic.Uint64
+	guardIndexMisses     atomic.Uint64
+	guardIndexFallbacks  atomic.Uint64
+	guardIndexMismatches atomic.Uint64
+)
+
+// RecordGuardIndexHit increments the guard directory index hit counter.
+func RecordGuardIndexHit() { guardIndexHits.Add(1) }
+
+// RecordGuardIndexMiss increments the guard directory index cold miss counter.
+func RecordGuardIndexMiss() { guardIndexMisses.Add(1) }
+
+// RecordGuardIndexFallback increments the guard directory index invalidation fallback counter.
+func RecordGuardIndexFallback() { guardIndexFallbacks.Add(1) }
+
+// RecordGuardIndexMismatch increments the guard directory index mismatch counter.
+func RecordGuardIndexMismatch() { guardIndexMismatches.Add(1) }
 
 // Snapshot reads the current runtime memory counters.
 func Snapshot() Metrics {
 	var stats runtime.MemStats
 	runtime.ReadMemStats(&stats)
+	hits := guardIndexHits.Load()
+	misses := guardIndexMisses.Load()
+	fallbacks := guardIndexFallbacks.Load()
+	mismatches := guardIndexMismatches.Load()
+	total := hits + misses + fallbacks
+	var hitRate, fallbackRate float64
+	if total > 0 {
+		hitRate = float64(hits) / float64(total)
+		fallbackRate = float64(fallbacks) / float64(total)
+	}
 	return Metrics{
-		HeapAlloc:     stats.HeapAlloc,
-		HeapInuse:     stats.HeapInuse,
-		NumGoroutine:  runtime.NumGoroutine(),
-		Sys:           stats.Sys,
-		TotalAlloc:    stats.TotalAlloc,
-		GoVersion:     runtime.Version(),
-		NumCPU:        runtime.NumCPU(),
-		GCCPUFraction: stats.GCCPUFraction,
+		HeapAlloc:               stats.HeapAlloc,
+		HeapInuse:               stats.HeapInuse,
+		NumGoroutine:            runtime.NumGoroutine(),
+		Sys:                     stats.Sys,
+		TotalAlloc:              stats.TotalAlloc,
+		GoVersion:               runtime.Version(),
+		NumCPU:                  runtime.NumCPU(),
+		GCCPUFraction:           stats.GCCPUFraction,
+		GuardIndexHitsTotal:     hits,
+		GuardIndexMissesTotal:   misses,
+		GuardIndexFallbackTotal: fallbacks,
+		GuardIndexMismatchTotal: mismatches,
+		GuardIndexHitRate:       hitRate,
+		GuardIndexFallbackRate:  fallbackRate,
 	}
 }
 
