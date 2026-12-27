@@ -3,6 +3,7 @@ package cage
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
@@ -260,30 +262,47 @@ func TestExitProbeDoesNotDeferAfterAConnectionClosedOrTheCoreLoggedARejection(t 
 		{"selected route rejected", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := useDiagnosticStore(t)
-			var once sync.Once
-			services, client := stallingTLSServices(t, func() {
-				once.Do(func() {
-					timeout := dialFailureRecord(managedproxy.DialStageHandshake, "timeout", "")
-					_ = store.Record("warn", "proxy", timeout)
-					if tc.mixedLogs {
-						_ = store.Record("warn", "proxy", dialFailureRecord(managedproxy.DialStageHandshake, "rejected", ""))
-						_ = store.Record("warn", "proxy", timeout)
+			synctest.Test(t, func(t *testing.T) {
+				store := useDiagnosticStore(t)
+				var once sync.Once
+				tr := probePipeTransport(func(addr string, c net.Conn) {
+					readProbeHello(t, c)
+					if addr == "closed.example:443" {
+						return // EOF during TLS, before the simulated timeout.
 					}
+					once.Do(func() {
+						record := func(cause string) {
+							// The store names rotations by time. A virtual clock otherwise
+							// puts every record in the same tick despite real file mtimes.
+							time.Sleep(time.Millisecond)
+							if err := store.Record("warn", "proxy", dialFailureRecord(managedproxy.DialStageHandshake, cause, "")); err != nil {
+								t.Error(err)
+							}
+						}
+						record("timeout")
+						if tc.mixedLogs {
+							record("rejected")
+							record("timeout")
+						}
+					})
+					_, _ = io.Copy(io.Discard, c) // No reply: the client's TLS timer must fire.
 				})
+				tr.TLSHandshakeTimeout = 150 * time.Millisecond
+				client := &http.Client{Transport: tr, Timeout: 2 * time.Second}
+				defer client.CloseIdleConnections()
+				services := []exitProbeService{{endpoint: "https://a.example/"}, {endpoint: "https://b.example/"}}
+				if !tc.mixedLogs {
+					services = append(services, exitProbeService{endpoint: "https://closed.example/"})
+				}
+				ctx := context.WithValue(t.Context(), selectedRouteProbe{}, tc.selected)
+				_, err := probeExitIPServices(ctx, client, services, time.Minute, "")
+				if usererror.Code(err) != "node.handshake.timeout" || ExitProbeTransient(err) {
+					t.Fatalf("expected a node timeout diagnosis with immediate gate closure, got %v", err)
+				}
+				if RetryStartupExitProbe(err) != (tc.selected && !tc.mixedLogs) {
+					t.Fatalf("only a cold start with exclusively timed-out node dials can retry: %v", err)
+				}
 			})
-			if !tc.mixedLogs {
-				closed, _ := closingServices(t)
-				services = append(services, closed...)
-			}
-			ctx := context.WithValue(t.Context(), selectedRouteProbe{}, tc.selected)
-			_, err := probeExitIPServices(ctx, client, services, time.Minute, "")
-			if usererror.Code(err) != "node.handshake.timeout" || ExitProbeTransient(err) {
-				t.Fatalf("expected a node timeout diagnosis with immediate gate closure, got %v", err)
-			}
-			if RetryStartupExitProbe(err) != (tc.selected && !tc.mixedLogs) {
-				t.Fatalf("only a cold start with exclusively timed-out node dials can retry: %v", err)
-			}
 		})
 	}
 }

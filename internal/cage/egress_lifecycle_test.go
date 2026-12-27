@@ -1,15 +1,19 @@
 package cage
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
@@ -135,6 +139,36 @@ func TestProxyRejectionStopsExitAndDNSRetries(t *testing.T) {
 	}
 }
 
+// In a synctest bubble, a pipe lets the real HTTP transport and TLS handshake
+// run before the clock advances. A custom dialer must report the connection
+// just like net.Dialer, or the probe would classify EOF as a dial failure.
+func probePipeTransport(serve func(string, net.Conn)) *http.Transport {
+	return &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		trace := httptrace.ContextClientTrace(ctx)
+		trace.ConnectStart(network, addr)
+		client, peer := net.Pipe()
+		trace.ConnectDone(network, addr, nil)
+		go func() {
+			defer peer.Close()
+			serve(addr, peer)
+		}()
+		return client, nil
+	}}
+}
+
+// Drain the TLS record so the client's write completes before the peer closes.
+func readProbeHello(t *testing.T, r io.Reader) {
+	t.Helper()
+	var header [5]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil || header[0] != 22 {
+		t.Errorf("expected TLS handshake record: %v, type=%d", err, header[0])
+		return
+	}
+	if _, err := io.CopyN(io.Discard, r, int64(binary.BigEndian.Uint16(header[3:]))); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestSelectedProxyDenialDoesNotFanOutOrAffectAnotherRoute(t *testing.T) {
 	for _, tc := range []struct{ group, reason, want string }{
 		{"CAGE", "HTTP need auth", "node.handshake.rejected"},
@@ -145,46 +179,53 @@ func TestSelectedProxyDenialDoesNotFanOutOrAffectAnotherRoute(t *testing.T) {
 		{"CAGE", "EOF", ""},
 	} {
 		t.Run(tc.group+"/"+tc.reason, func(t *testing.T) {
-			store := useDiagnosticStore(t)
-			log := managedproxy.CoreLogStream(store, t.TempDir(), "warn")
-			defer log.Close()
-			var hits atomic.Int32
-			fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits.Add(1); _, _ = io.WriteString(w, "8.8.8.8") }))
-			defer fallback.Close()
-			// Fail the TLS handshake through the proxy after it logs the real upstream rejection.
-			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				c, b, err := w.(http.Hijacker).Hijack()
-				if err != nil {
-					t.Error(err)
-					return
+			synctest.Test(t, func(t *testing.T) {
+				store := useDiagnosticStore(t)
+				log := managedproxy.CoreLogStream(store, t.TempDir(), "warn")
+				defer log.Close()
+				var hits atomic.Int32
+				tr := probePipeTransport(func(_ string, c net.Conn) {
+					b := bufio.NewReader(c)
+					r, err := http.ReadRequest(b)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					defer r.Body.Close()
+					if r.Method != http.MethodConnect {
+						hits.Add(1)
+						_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n8.8.8.8")
+						return
+					}
+					_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\n\r\n")
+					readProbeHello(t, b)
+					if _, err := io.WriteString(log, "[TCP] dial "+tc.group+" (match InUser/cage) 127.0.0.1:55555 --> ipv4.icanhazip.com:443 error: 203.0.113.1:80 connect error: "+tc.reason+"\n"); err != nil {
+						t.Error(err)
+					}
+					// Keep the tunnel open until the stagger check, or until the
+					// client cancels it after a successful fallback on another route.
+					// Give immediate failures their own virtual tick as well: log
+					// rotation uses wall-clock file dates and nanosecond event names.
+					delay := time.Millisecond
+					if tc.reason == "HTTP need auth" {
+						delay = 500 * time.Millisecond
+					}
+					_ = c.SetReadDeadline(time.Now().Add(delay))
+					_, _ = io.Copy(io.Discard, c)
+				})
+				tr.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: "proxy.example:8080"})
+				client := &http.Client{Timeout: 2 * time.Second, Transport: tr}
+				defer client.CloseIdleConnections()
+				services := []exitProbeService{exitProbeServices[0], {endpoint: "http://fallback.example/"}}
+				ip, err := probeExitIPServices(context.WithValue(t.Context(), selectedRouteProbe{}, true), client, services, 250*time.Millisecond, "")
+				if tc.want != "" {
+					if usererror.Code(err) != tc.want || hits.Load() != 0 {
+						t.Fatalf("attempts after denial=%d, err=%v", hits.Load(), err)
+					}
+				} else if ip != "8.8.8.8" || err != nil || hits.Load() != 1 {
+					t.Fatalf("lost working fallback: ip=%s err=%v attempts=%d", ip, err, hits.Load())
 				}
-				defer c.Close()
-				_ = c.SetDeadline(time.Now().Add(3 * time.Second))
-				_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\n\r\n")
-				_, _ = b.ReadByte()
-				_, _ = io.WriteString(log, "[TCP] dial "+tc.group+" (match InUser/cage) 127.0.0.1:55555 --> ipv4.icanhazip.com:443 error: 203.0.113.1:80 connect error: "+tc.reason+"\n")
-				if tc.reason == "HTTP need auth" {
-					time.Sleep(500 * time.Millisecond)
-				}
-			}))
-			defer proxy.Close()
-			u, _ := url.Parse(proxy.URL)
-			client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: func(r *http.Request) (*url.URL, error) {
-				if r.URL.Scheme == "https" {
-					return u, nil
-				}
-				return nil, nil
-			}}}
-			defer client.CloseIdleConnections()
-			services := []exitProbeService{exitProbeServices[0], {endpoint: fallback.URL}}
-			ip, err := probeExitIPServices(context.WithValue(t.Context(), selectedRouteProbe{}, true), client, services, 250*time.Millisecond, "")
-			if tc.want != "" {
-				if usererror.Code(err) != tc.want || hits.Load() != 0 {
-					t.Fatalf("attempts after denial=%d, err=%v", hits.Load(), err)
-				}
-			} else if ip != "8.8.8.8" || err != nil {
-				t.Fatalf("lost working fallback: ip=%s err=%v", ip, err)
-			}
+			})
 		})
 	}
 }
