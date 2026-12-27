@@ -10,16 +10,34 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/observability"
 	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
 func (s *Server) diagnosticStatus(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("view") == "timeline" {
+		var reply struct {
+			Timeline *traceTimelineView `json:"timeline,omitempty"`
+		}
+		if observability.Enabled() {
+			reply.Timeline = s.traceTimelineSnapshot()
+		}
+		jsonReply(w, reply)
+		return
+	}
 	info, err := diagnostics.New(s.profile).Info()
 	if err != nil {
 		requestError(w, errors.New("无法读取诊断日志，请检查本机存储权限和剩余空间"))
 		return
 	}
-	jsonReply(w, info)
+	reply := struct {
+		diagnostics.Info
+		Timeline *traceTimelineView `json:"timeline,omitempty"`
+	}{Info: info}
+	if observability.Enabled() {
+		reply.Timeline = s.traceTimelineSnapshot()
+	}
+	jsonReply(w, reply)
 }
 
 func (s *Server) diagnosticExport(w http.ResponseWriter, r *http.Request) {

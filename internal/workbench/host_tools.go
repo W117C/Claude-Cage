@@ -306,9 +306,15 @@ func (s *Server) ensureHostPages() *hostTools {
 	return pages
 }
 
+func logAndRecordPluginConnect(startup *startupTiming, name, kind string, elapsed time.Duration, err error) {
+	diagnostics.Log("info", "host-tools", fmt.Sprintf("plugin connect name=%s kind=%s status=%s elapsed_ms=%d", name, kind, classifyTimelineStatus(err), elapsed.Milliseconds()))
+	startup.recordPluginConnect(name, elapsed, err)
+}
+
 // Load the local pages first, then reserve their model tool and prompt
 // names when loading the remaining plugins for an environment.
 func (s *Server) loadHostPlugins(serving bool, pages *hostTools) (*hostTools, *desktopclient.HostApprovals) {
+	startup := s.currentStartup()
 	approvals := desktopclient.NewHostApprovals()
 	approvals.AllowAnyDir = true
 	approvals.CheckProject = s.checkCLIHostProject
@@ -338,6 +344,9 @@ func (s *Server) loadHostPlugins(serving bool, pages *hostTools) (*hostTools, *d
 		ProjectDir: s.hostActiveProjectDir(), CheckProject: s.checkCLIHostProject,
 		Approve: approvals.ApproveTool, Env: s.hostPluginEnv(control),
 		Include: localPageServer,
+		OnConnect: func(name, kind string, elapsed time.Duration, err error) {
+			logAndRecordPluginConnect(startup, name, kind, elapsed, err)
+		},
 	}
 	if pages != nil {
 		opts.Guest = s.guestPluginCommand
@@ -431,6 +440,7 @@ func (s *Server) prepareEnvironmentPlugins(serving bool, pages *hostTools) (*hos
 		return !localPageServer(m) && (serving || workbenchUsesServer(m))
 	}
 	dir := s.hostPluginDir()
+	startup := s.currentStartup()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -452,6 +462,7 @@ func (s *Server) prepareEnvironmentPlugins(serving bool, pages *hostTools) (*hos
 			if !os.IsNotExist(err) {
 				preErr := fmt.Errorf("%s: %w", entry.Name(), err)
 				diagnostics.Log("warn", "host-tools", fmt.Sprintf("plugin error=%v", preErr))
+				startup.recordPluginConnect(entry.Name(), 0, preErr)
 				tools.problemOrder = append(tools.problemOrder, entry.Name())
 				recordFailureLocked(tools, preErr)
 			}
@@ -460,6 +471,7 @@ func (s *Server) prepareEnvironmentPlugins(serving bool, pages *hostTools) (*hos
 		if manifest.Name != entry.Name() {
 			preErr := fmt.Errorf("%s: the directory must be named after the plugin, %s", entry.Name(), manifest.Name)
 			diagnostics.Log("warn", "host-tools", fmt.Sprintf("plugin error=%v", preErr))
+			startup.recordPluginConnect(entry.Name(), 0, preErr)
 			tools.problemOrder = append(tools.problemOrder, entry.Name())
 			recordFailureLocked(tools, preErr)
 			continue
@@ -500,6 +512,7 @@ func (s *Server) prepareEnvironmentPlugins(serving bool, pages *hostTools) (*hos
 }
 
 func (s *Server) startEnvironmentPluginsAsync(tools *hostTools, pages *hostTools, candidates []*hostbridge.External) {
+	startup := s.currentStartup()
 	if len(candidates) == 0 {
 		diagnostics.Log("info", "host-tools", fmt.Sprintf("loaded pages=%d plugins=0 failed=0 serving=%t elapsed_ms=0", len(pages.plugins), tools.serving))
 		close(tools.loadDone)
@@ -524,7 +537,9 @@ func (s *Server) startEnvironmentPluginsAsync(tools *hostTools, pages *hostTools
 				}
 				totalSem <- struct{}{}
 				defer func() { <-totalSem }()
+				pluginStart := time.Now()
 				err := plugin.Start(tools.ctx)
+				pluginElapsed := time.Since(pluginStart)
 				if tools.ctx.Err() != nil {
 					plugin.Close()
 					s.mu.Lock()
@@ -534,6 +549,7 @@ func (s *Server) startEnvironmentPluginsAsync(tools *hostTools, pages *hostTools
 				}
 				if err != nil {
 					diagnostics.Log("warn", "host-tools", fmt.Sprintf("plugin error=%v", err))
+					logAndRecordPluginConnect(startup, name, plugin.Manifest.Kind, pluginElapsed, err)
 					s.mu.Lock()
 					delete(tools.loading, name)
 					recordFailureLocked(tools, err)
@@ -589,12 +605,14 @@ func (s *Server) startEnvironmentPluginsAsync(tools *hostTools, pages *hostTools
 					plugin.Close()
 					clashErr := fmt.Errorf("plugin %s: %s name %s is already in use", name, kind, clash)
 					diagnostics.Log("warn", "host-tools", fmt.Sprintf("plugin error=%v", clashErr))
+					logAndRecordPluginConnect(startup, name, plugin.Manifest.Kind, pluginElapsed, clashErr)
 					s.mu.Lock()
 					delete(tools.loading, name)
 					recordFailureLocked(tools, clashErr)
 					s.mu.Unlock()
 					return
 				}
+				logAndRecordPluginConnect(startup, name, plugin.Manifest.Kind, pluginElapsed, nil)
 				if tools.bridge != nil {
 					s.mu.Lock()
 					delete(tools.loading, name)

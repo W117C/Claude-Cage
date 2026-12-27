@@ -2,7 +2,9 @@ package workbench
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -37,19 +39,221 @@ type startupStage struct {
 	TotalMS int64 `json:"total_ms"`
 }
 
+// traceTimelineView matches the F3 trace timeline contract exposed behind
+// CAGE_PROFILE. It describes only the most recent task_start attempt.
+type traceTimelineView struct {
+	Task     string                         `json:"task"`
+	Outcome  string                         `json:"outcome,omitempty"`
+	TotalMS  int64                          `json:"total_ms"`
+	Segments []traceTimelineSegment         `json:"segments"`
+	Children map[string][]traceTimelineItem `json:"children,omitempty"`
+}
+
+type traceTimelineSegment struct {
+	Key    string `json:"key"`
+	Label  string `json:"label"`
+	MS     int64  `json:"ms"`
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+type traceTimelineItem struct {
+	Name   string `json:"name"`
+	MS     int64  `json:"ms"`
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+type traceSegmentSpec struct {
+	key   string
+	label string
+}
+
+var orderedTraceSegments = []traceSegmentSpec{
+	{key: "vm_to_ready", label: "VM 启动 → 就绪"},
+	{key: "plugin_connect", label: "插件 connect"},
+	{key: "finish", label: "收尾"},
+}
+
+func classifyTimelineStatus(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
+		return "timeout"
+	}
+	return "failed"
+}
+
+func timelineErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func trimPluginErrorPrefix(name string, err error) string {
+	if err == nil {
+		return ""
+	}
+	text := err.Error()
+	if name != "" {
+		text = strings.TrimPrefix(text, "plugin "+name+": ")
+		text = strings.TrimPrefix(text, name+": ")
+	}
+	return text
+}
+
 // startupTiming holds the stages of one start. A new measurement replaces
 // the previous one, so the table always describes the most recent attempt.
 type startupTiming struct {
-	mu       sync.Mutex
-	origin   time.Time
-	lastHost time.Time
-	measured []startupStage
+	mu            sync.Mutex
+	origin        time.Time
+	lastHost      time.Time
+	segmentOrigin time.Time
+	finishedAt    time.Time
+	outcome       string
+	measured      []startupStage
+	segments      []traceTimelineSegment
+	pluginItems   map[string]traceTimelineItem
 }
 
 // startStartupTiming begins a host-side measurement.
 func startStartupTiming() *startupTiming {
 	now := time.Now()
-	return &startupTiming{origin: now, lastHost: now}
+	return &startupTiming{origin: now, lastHost: now, segmentOrigin: now}
+}
+
+func (t *startupTiming) hasSegmentLocked(key string) bool {
+	for _, seg := range t.segments {
+		if seg.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *startupTiming) completeSegmentLocked(key, label string, at time.Time, err error) {
+	if t.hasSegmentLocked(key) {
+		return
+	}
+	ms := at.Sub(t.segmentOrigin).Milliseconds()
+	if ms < 0 {
+		ms = 0
+	}
+	t.segments = append(t.segments, traceTimelineSegment{
+		Key:    key,
+		Label:  label,
+		MS:     ms,
+		Status: classifyTimelineStatus(err),
+		Error:  timelineErrorText(err),
+	})
+	t.segmentOrigin = at
+}
+
+func (t *startupTiming) completeSegmentAt(key, label string, at time.Time, err error) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.completeSegmentLocked(key, label, at, err)
+}
+
+func (t *startupTiming) completeSegment(key, label string, err error) {
+	t.completeSegmentAt(key, label, time.Now(), err)
+}
+
+func (t *startupTiming) finishTask(err error) {
+	if t == nil {
+		return
+	}
+	now := time.Now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err == nil {
+		if t.hasSegmentLocked("vm_to_ready") && t.hasSegmentLocked("plugin_connect") && !t.hasSegmentLocked("finish") {
+			t.completeSegmentLocked("finish", "收尾", now, nil)
+		}
+		t.outcome = "completed"
+		t.finishedAt = now
+		return
+	}
+	for _, spec := range orderedTraceSegments {
+		if !t.hasSegmentLocked(spec.key) {
+			t.completeSegmentLocked(spec.key, spec.label, now, err)
+			break
+		}
+	}
+	t.outcome = "failed"
+	t.finishedAt = now
+}
+
+func (t *startupTiming) recordPluginConnect(name string, elapsed time.Duration, err error) {
+	if t == nil || name == "" {
+		return
+	}
+	ms := elapsed.Milliseconds()
+	if ms < 0 {
+		ms = 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.pluginItems == nil {
+		t.pluginItems = map[string]traceTimelineItem{}
+	}
+	t.pluginItems[name] = traceTimelineItem{
+		Name:   name,
+		MS:     ms,
+		Status: classifyTimelineStatus(err),
+		Error:  trimPluginErrorPrefix(name, err),
+	}
+}
+
+func (t *startupTiming) timelineSnapshot() *traceTimelineView {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.segments) == 0 {
+		return nil
+	}
+	segments := append([]traceTimelineSegment(nil), t.segments...)
+	var sumMS int64
+	for _, seg := range segments {
+		sumMS += seg.MS
+	}
+	var wallMS int64
+	if !t.finishedAt.IsZero() {
+		wallMS = t.finishedAt.Sub(t.origin).Milliseconds()
+	} else {
+		wallMS = time.Since(t.origin).Milliseconds()
+	}
+	totalMS := sumMS
+	if wallMS > totalMS {
+		totalMS = wallMS
+	}
+	var children map[string][]traceTimelineItem
+	if len(t.pluginItems) > 0 {
+		names := make([]string, 0, len(t.pluginItems))
+		for name := range t.pluginItems {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		items := make([]traceTimelineItem, 0, len(names))
+		for _, name := range names {
+			items = append(items, t.pluginItems[name])
+		}
+		children = map[string][]traceTimelineItem{"plugin_connect": items}
+	}
+	return &traceTimelineView{
+		Task:     "task_start",
+		Outcome:  t.outcome,
+		TotalMS:  totalMS,
+		Segments: segments,
+		Children: children,
+	}
 }
 
 // stage records a host stage. The name is a fixed identifier; no free text
@@ -262,6 +466,10 @@ func (s *Server) currentStartup() *startupTiming {
 	s.startupTimingMu.Lock()
 	defer s.startupTimingMu.Unlock()
 	return s.startupTiming
+}
+
+func (s *Server) traceTimelineSnapshot() *traceTimelineView {
+	return s.currentStartup().timelineSnapshot()
 }
 
 // guestStageFile is where the guest writes the stages of a step whose

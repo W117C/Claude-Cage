@@ -157,3 +157,58 @@ func TestDiagnosticExportBusyAndManifest(t *testing.T) {
 		t.Fatalf("policy unavailable: %s", info.Body.String())
 	}
 }
+
+func TestDiagnosticStatusGatesTimelineBehindProfile(t *testing.T) {
+	s := testServer(t)
+	timing := s.beginStartup()
+	timing.completeSegment("vm_to_ready", "VM 启动 → 就绪", nil)
+	timing.recordPluginConnect("browser", 1200, nil)
+
+	t.Setenv("CAGE_PROFILE", "")
+	for _, path := range []string{"/api/diagnostics", "/api/diagnostics?view=timeline"} {
+		w := request(s, "GET", path, "", "", true)
+		if w.Code != 200 {
+			t.Fatalf("%s returned %d", path, w.Code)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := payload["timeline"]; exists {
+			t.Fatalf("%s leaked timeline while CAGE_PROFILE is off: %s", path, w.Body.String())
+		}
+	}
+
+	t.Setenv("CAGE_PROFILE", "1")
+	s.beginStartup()
+	empty := request(s, "GET", "/api/diagnostics?view=timeline", "", "", true)
+	var emptyPayload map[string]any
+	if err := json.Unmarshal(empty.Body.Bytes(), &emptyPayload); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := emptyPayload["timeline"]; exists {
+		t.Fatalf("empty startup leaked timeline: %s", empty.Body.String())
+	}
+
+	active := s.beginStartup()
+	active.completeSegment("vm_to_ready", "VM 启动 → 就绪", nil)
+	active.recordPluginConnect("browser", 1200, nil)
+	for _, path := range []string{"/api/diagnostics", "/api/diagnostics?view=timeline"} {
+		w := request(s, "GET", path, "", "", true)
+		if w.Code != 200 {
+			t.Fatalf("%s returned %d", path, w.Code)
+		}
+		var payload struct {
+			Timeline *traceTimelineView `json:"timeline"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Timeline == nil || payload.Timeline.Task != "task_start" || len(payload.Timeline.Segments) != 1 {
+			t.Fatalf("%s missing timeline with CAGE_PROFILE=1: %s", path, w.Body.String())
+		}
+		if len(payload.Timeline.Children["plugin_connect"]) != 1 || payload.Timeline.Children["plugin_connect"][0].Name != "browser" {
+			t.Fatalf("%s missing plugin_connect children: %s", path, w.Body.String())
+		}
+	}
+}

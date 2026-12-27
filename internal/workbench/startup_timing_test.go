@@ -1,6 +1,9 @@
 package workbench
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -150,5 +153,70 @@ func TestGuestStageFileLinesAreRead(t *testing.T) {
 	}
 	if stages[0].Name != "boot_services" || stages[1].TotalMS != 50 {
 		t.Fatalf("unexpected stages: %+v", stages)
+	}
+}
+
+func TestStartupTimingTraceTimelineSegmentsAndChildrenOrder(t *testing.T) {
+	timing := startStartupTiming()
+	if snap := timing.timelineSnapshot(); snap != nil {
+		t.Fatalf("empty timing returned snapshot: %+v", snap)
+	}
+
+	// Simulate plugins completing out of order; snapshot must emit directory order.
+	timing.recordPluginConnect("z-ok", 120*time.Millisecond, nil)
+	timing.recordPluginConnect("browser", 20085*time.Millisecond, fmt.Errorf("plugin browser: %w", context.DeadlineExceeded))
+	timing.recordPluginConnect("a-bad", 45*time.Millisecond, errors.New("a-bad: missing settings"))
+
+	time.Sleep(2 * time.Millisecond)
+	timing.completeSegment("vm_to_ready", "VM 启动 → 就绪", nil)
+
+	// In-progress snapshot carries only finished segments and empty outcome.
+	running := timing.timelineSnapshot()
+	if running == nil || running.Task != "task_start" || running.Outcome != "" {
+		t.Fatalf("unexpected running snapshot: %+v", running)
+	}
+	if len(running.Segments) != 1 || running.Segments[0].Key != "vm_to_ready" || running.Segments[0].Status != "ok" {
+		t.Fatalf("unexpected running segments: %+v", running.Segments)
+	}
+	children := running.Children["plugin_connect"]
+	if len(children) != 3 || children[0].Name != "a-bad" || children[1].Name != "browser" || children[2].Name != "z-ok" {
+		t.Fatalf("children not in directory order: %+v", children)
+	}
+	if children[0].Status != "failed" || children[0].Error != "missing settings" {
+		t.Fatalf("unexpected a-bad child: %+v", children[0])
+	}
+	if children[1].Status != "timeout" || children[1].Error != context.DeadlineExceeded.Error() {
+		t.Fatalf("unexpected browser child: %+v", children[1])
+	}
+	if children[2].Status != "ok" || children[2].Error != "" {
+		t.Fatalf("unexpected z-ok child: %+v", children[2])
+	}
+
+	// Complete remaining segments cleanly.
+	time.Sleep(2 * time.Millisecond)
+	timing.completeSegment("plugin_connect", "插件 connect", nil)
+	time.Sleep(2 * time.Millisecond)
+	timing.finishTask(nil)
+	done := timing.timelineSnapshot()
+	if done == nil || done.Outcome != "completed" || len(done.Segments) != 3 {
+		t.Fatalf("unexpected completed snapshot: %+v", done)
+	}
+	if done.Segments[0].Key != "vm_to_ready" || done.Segments[1].Key != "plugin_connect" || done.Segments[2].Key != "finish" {
+		t.Fatalf("unexpected completed segment order: %+v", done.Segments)
+	}
+	if done.TotalMS < done.Segments[0].MS+done.Segments[1].MS+done.Segments[2].MS {
+		t.Fatalf("total_ms smaller than sum of segments: %+v", done)
+	}
+
+	// Failure mid-flight must record only the active segment and omit unreached ones.
+	failedTiming := startStartupTiming()
+	failedTiming.completeSegment("vm_to_ready", "VM 启动 → 就绪", nil)
+	failedTiming.finishTask(context.DeadlineExceeded)
+	failedSnap := failedTiming.timelineSnapshot()
+	if failedSnap == nil || failedSnap.Outcome != "failed" || len(failedSnap.Segments) != 2 {
+		t.Fatalf("unexpected failed snapshot: %+v", failedSnap)
+	}
+	if failedSnap.Segments[1].Key != "plugin_connect" || failedSnap.Segments[1].Status != "timeout" {
+		t.Fatalf("expected active segment timeout, got %+v", failedSnap.Segments[1])
 	}
 }

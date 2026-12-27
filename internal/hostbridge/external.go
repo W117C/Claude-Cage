@@ -841,6 +841,9 @@ type LoadOptions struct {
 	Guest func(ctx context.Context, manifest Manifest, dir string) (*exec.Cmd, error)
 	// Include, when set, selects which servers to start before running any code.
 	Include func(Manifest) bool
+	// OnConnect, when non-nil, is called in deterministic directory order for
+	// each attempted plugin after connect and name-conflict adjudication.
+	OnConnect func(name, kind string, elapsed time.Duration, err error)
 }
 
 const (
@@ -851,10 +854,12 @@ const (
 )
 
 type loadSlot struct {
-	manifest Manifest
-	plugin   *External
-	preErr   error
-	startErr error
+	entryName string
+	manifest  Manifest
+	plugin    *External
+	preErr    error
+	startErr  error
+	elapsed   time.Duration
 }
 
 // LoadPlugins starts every plugin found in the subdirectories of dir that
@@ -886,12 +891,12 @@ func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*Exter
 		manifest, err := LoadManifest(path)
 		if err != nil {
 			if !os.IsNotExist(err) {
-				slots = append(slots, &loadSlot{preErr: fmt.Errorf("%s: %w", entry.Name(), err)})
+				slots = append(slots, &loadSlot{entryName: entry.Name(), preErr: fmt.Errorf("%s: %w", entry.Name(), err)})
 			}
 			continue
 		}
 		if manifest.Name != entry.Name() {
-			slots = append(slots, &loadSlot{preErr: fmt.Errorf("%s: the directory must be named after the plugin, %s", entry.Name(), manifest.Name)})
+			slots = append(slots, &loadSlot{entryName: entry.Name(), preErr: fmt.Errorf("%s: the directory must be named after the plugin, %s", entry.Name(), manifest.Name)})
 			continue
 		}
 		if !manifest.Supported() || slices.Contains(off, manifest.Name) || manifest.Unavailable(version, true) == NeedsNewerApplication {
@@ -929,7 +934,9 @@ func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*Exter
 			totalSem <- struct{}{}
 			defer func() { <-totalSem }()
 			// Never cancel the shared ctx: one plugin's failure only affects itself.
+			started := time.Now()
 			slot.startErr = slot.plugin.Start(ctx)
+			slot.elapsed = time.Since(started)
 		}(slot)
 	}
 	wg.Wait()
@@ -941,11 +948,17 @@ func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*Exter
 	for _, slot := range slots {
 		if slot.preErr != nil {
 			failures = append(failures, slot.preErr)
+			if options.OnConnect != nil {
+				options.OnConnect(slot.entryName, "", 0, slot.preErr)
+			}
 			continue
 		}
 		plugin, manifest := slot.plugin, slot.manifest
 		if slot.startErr != nil {
 			failures = append(failures, slot.startErr)
+			if options.OnConnect != nil {
+				options.OnConnect(manifest.Name, manifest.Kind, slot.elapsed, slot.startErr)
+			}
 			// One that needs a project folder waits, not running, for the
 			// next project to be opened (see Restart).
 			if _, waiting := errors.AsType[*MissingProjectDirError](slot.startErr); waiting {
@@ -962,7 +975,11 @@ func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*Exter
 		}
 		if clash != "" {
 			plugin.Close()
-			failures = append(failures, fmt.Errorf("plugin %s: tool name %s is already in use", manifest.Name, clash))
+			clashErr := fmt.Errorf("plugin %s: tool name %s is already in use", manifest.Name, clash)
+			failures = append(failures, clashErr)
+			if options.OnConnect != nil {
+				options.OnConnect(manifest.Name, manifest.Kind, slot.elapsed, clashErr)
+			}
 			continue
 		}
 		promptClash := ""
@@ -974,12 +991,19 @@ func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*Exter
 		}
 		if promptClash != "" {
 			plugin.Close()
-			failures = append(failures, fmt.Errorf("plugin %s: prompt name %s is already in use", manifest.Name, promptClash))
+			clashErr := fmt.Errorf("plugin %s: prompt name %s is already in use", manifest.Name, promptClash)
+			failures = append(failures, clashErr)
+			if options.OnConnect != nil {
+				options.OnConnect(manifest.Name, manifest.Kind, slot.elapsed, clashErr)
+			}
 			continue
 		}
 		names = append(names, plugin.Tools()...)
 		promptNames = append(promptNames, plugin.Prompts()...)
 		loaded = append(loaded, plugin)
+		if options.OnConnect != nil {
+			options.OnConnect(manifest.Name, manifest.Kind, slot.elapsed, nil)
+		}
 	}
 	return loaded, failures
 }

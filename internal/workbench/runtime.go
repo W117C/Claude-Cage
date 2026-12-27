@@ -481,11 +481,14 @@ func (s *Server) prepareEnvironmentProxy(reconnectContainer bool) (cage.Config, 
 	return loadConfig(s.configPath)
 }
 
-func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
+func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) (returned error) {
 	// Every start is measured, so the cold-start table describes the attempt
 	// that actually ran.
 	timing := s.beginStartup()
-	defer timing.record(s.profile, "start")
+	defer func() {
+		timing.finishTask(returned)
+		timing.record(s.profile, "start")
+	}()
 	s.desktopViews.reset()
 	s.browserViews.reset()
 	s.link().session.close()
@@ -552,11 +555,16 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	timing.stage("proxy_prepare")
 
 	if !rebuild {
+		preAttach := time.Now()
 		attachErr := s.attach()
 		if guestComponentsUnavailable(attachErr) {
+			timing.completeSegmentAt("vm_to_ready", "VM 启动 → 就绪", preAttach, nil)
+			timing.completeSegment("plugin_connect", "插件 connect", nil)
 			return s.synchronizeEnvironment()
 		}
 		if attachErr == nil {
+			timing.completeSegmentAt("vm_to_ready", "VM 启动 → 就绪", preAttach, nil)
+			timing.completeSegment("plugin_connect", "插件 connect", nil)
 			client, gateErr := s.gateClient()
 			if gateErr == nil {
 				state, e := client.Status(context.Background())
@@ -658,6 +666,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		return err
 	}
 	timing.stage("guest_boot")
+	timing.completeSegment("vm_to_ready", "VM 启动 → 就绪", nil)
 	// The guest writes its own stages to a file. Read them here, so a boot
 	// whose output was not streamed still contributes its phases.
 	for _, stage := range s.readGuestStages(s.operationContext(), "boot") {
@@ -669,6 +678,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		}
 		if err = s.attach(); err == nil {
 			timing.stage("attach")
+			timing.completeSegment("plugin_connect", "插件 connect", nil)
 			return s.checkNetworkIfWanted()
 		}
 		time.Sleep(time.Second)
