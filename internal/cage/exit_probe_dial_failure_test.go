@@ -250,31 +250,39 @@ func TestExitProbeReportsTheStepTheCoreStoppedAt(t *testing.T) {
 }
 
 func TestExitProbeDoesNotDeferAfterAConnectionClosedOrTheCoreLoggedARejection(t *testing.T) {
-	for _, mixedLogs := range []bool{false, true} {
-		name := "one probe closed"
-		if mixedLogs {
-			name = "one node rejection"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		mixedLogs, selected bool
+	}{
+		{"one probe closed", false, false},
+		{"one node rejection", true, false},
+		{"selected route closed", false, true},
+		{"selected route rejected", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			store := useDiagnosticStore(t)
 			var once sync.Once
 			services, client := stallingTLSServices(t, func() {
 				once.Do(func() {
 					timeout := dialFailureRecord(managedproxy.DialStageHandshake, "timeout", "")
 					_ = store.Record("warn", "proxy", timeout)
-					if mixedLogs {
+					if tc.mixedLogs {
 						_ = store.Record("warn", "proxy", dialFailureRecord(managedproxy.DialStageHandshake, "rejected", ""))
 						_ = store.Record("warn", "proxy", timeout)
 					}
 				})
 			})
-			if !mixedLogs {
+			if !tc.mixedLogs {
 				closed, _ := closingServices(t)
 				services = append(services, closed...)
 			}
-			_, err := probeExitIPServices(context.Background(), client, services, time.Minute, "")
+			ctx := context.WithValue(t.Context(), selectedRouteProbe{}, tc.selected)
+			_, err := probeExitIPServices(ctx, client, services, time.Minute, "")
 			if usererror.Code(err) != "node.handshake.timeout" || ExitProbeTransient(err) {
 				t.Fatalf("expected a node timeout diagnosis with immediate gate closure, got %v", err)
+			}
+			if RetryStartupExitProbe(err) != (tc.selected && !tc.mixedLogs) {
+				t.Fatalf("only a cold start with exclusively timed-out node dials can retry: %v", err)
 			}
 		})
 	}

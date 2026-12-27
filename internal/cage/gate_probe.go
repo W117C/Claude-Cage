@@ -144,6 +144,18 @@ func ExitProbeTransient(err error) bool {
 	return errors.Is(err, ErrExitProbeTimeout) || errors.Is(err, errNodeProbeTimeout)
 }
 
+// The core can close the local stream when its node dial times out before
+// the HTTPS probe. An interrupted stream must still revoke a live lease.
+type interruptedNodeTimeout struct{ error }
+
+func (e *interruptedNodeTimeout) Unwrap() error { return e.error }
+
+// RetryStartupExitProbe permits one new sample before the guest starts.
+func RetryStartupExitProbe(err error) bool {
+	var interrupted *interruptedNodeTimeout
+	return !errors.Is(err, ErrExitProbeBlocked) && (ExitProbeTransient(err) || errors.As(err, &interrupted))
+}
+
 type exitProbeStageTiming struct {
 	stage      string
 	dialMS     int64
@@ -300,7 +312,11 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		if !selected {
 			failure.Hop = ""
 		}
-		return "", dialFailureError(failure, reported, "外网保持关闭。", allTimedOut && onlyCoreTimeouts)
+		err := dialFailureError(failure, reported, "外网保持关闭。", allTimedOut && onlyCoreTimeouts)
+		if !allTimedOut && onlyCoreTimeouts && selected {
+			err = &interruptedNodeTimeout{err}
+		}
+		return "", err
 	}
 	if allSchemeMismatch {
 		// A plain HTTP answer proves the node is reachable, so the

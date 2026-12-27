@@ -593,6 +593,22 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) (returned erro
 		return err
 	}
 	loc, probeErr := s.probeRegion(ctx, cfg, preferences, cfg.Timezone)
+	// A cold route can outlast the core's first dial. Keep a running
+	// environment under its own monitor and never reuse a partial result.
+	const retryBudget = 25 * time.Second
+	if observed.RunID == "" && loc.IP == "" && cage.RetryStartupExitProbe(probeErr) && exitRetryFits(ctx, retryBudget) {
+		if err := s.waitExitRetry(ctx, "startup", networkObservation{Reason: usererror.Code(probeErr)}); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		paused := s.networkPaused || s.closing
+		s.mu.Unlock()
+		if !paused && !s.vmRunning() && ctx.Err() == nil {
+			retryCtx, cancel := context.WithTimeout(ctx, retryBudget)
+			loc, probeErr = s.probeRegion(retryCtx, cfg, preferences, cfg.Timezone)
+			cancel()
+		}
+	}
 	if s.operationContext().Err() != nil {
 		return s.operationContext().Err()
 	}

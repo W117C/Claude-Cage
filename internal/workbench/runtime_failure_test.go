@@ -63,6 +63,42 @@ func TestFirstStartReportsUnreachableProxyBeforeImageSetup(t *testing.T) {
 	}
 }
 
+func TestFirstStartRetriesOnlyAnUnansweredExit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		first Location
+		err   error
+		calls int
+	}{
+		{"timeout", Location{}, cage.ErrExitProbeTimeout, 2},
+		{"exit already measured", Location{IP: "8.8.8.8"}, cage.ErrExitProbeTimeout, 1},
+		{"blocked services", Location{}, errors.Join(cage.ErrExitProbeTimeout, cage.ErrExitProbeBlocked), 1},
+		{"authentication", Location{}, cage.ErrProxyHandshakeFailed, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := firstStartWithIsolatedProxy(t)
+			old := probeEnvironmentLocation
+			t.Cleanup(func() { probeEnvironmentLocation = old })
+			calls := 0
+			probeEnvironmentLocation = func(context.Context, cage.Config, Preferences) (Location, error) {
+				calls++
+				if calls == 1 {
+					return tc.first, tc.err
+				}
+				return Location{IP: "8.8.8.8", CountryCode: "US"}, nil
+			}
+			if _, err := s.submitJob("start", func() error { return s.startEnvironment(false) }); err != nil {
+				t.Fatal(err)
+			}
+			s.jobs.workers.Wait()
+			job := s.jobs.snapshot()
+			if calls != tc.calls || job.SetupProgress != nil || job.Error == "" || (calls == 2 && !strings.Contains(job.Error, "加密 DNS")) {
+				t.Fatalf("calls=%d, expected preflight to remain closed: %+v", calls, job)
+			}
+		})
+	}
+}
+
 func TestFirstStartChecksEncryptedDNSBeforeImageSetup(t *testing.T) {
 	s := firstStartWithIsolatedProxy(t)
 	// A successful exit lookup does not establish that the configured
