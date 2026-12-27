@@ -57,7 +57,13 @@ func TestClaudeSwitchUnopenedSessionWhenSourceLoggedOut(t *testing.T) {
 	// first, outside any deadline; each step is logged for failure diagnosis.
 	previousTimeout := cliChannelTimeout
 	cliChannelTimeout = 2 * time.Minute
-	t.Cleanup(func() { cliChannelTimeout = previousTimeout })
+	t.Cleanup(func() {
+		// The new terminal can still be polling the channel after the switch returns.
+		s.beginClose()
+		s.terminals.close()
+		s.activities.Wait()
+		cliChannelTimeout = previousTimeout
+	})
 	for _, step := range [][]string{
 		{"/usr/bin/python3", "-I", "-c", ""},
 		{"/usr/bin/python3", "-I", "-c", ""},
