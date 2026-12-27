@@ -835,6 +835,43 @@ func TestLoadPluginsParallelPreservesOrderConflictsAndCaps(t *testing.T) {
 		t.Logf("4x300ms plugins loaded in %v", elapsed)
 	})
 
+	t.Run("cancel during guest preparation", func(t *testing.T) {
+		root := t.TempDir()
+		var commands [maxGuestConcurrentStarts + 1]*exec.Cmd
+		for i := range commands {
+			writeCustom(t, root, fmt.Sprintf("guest-%d", i), KindGuest, "unused", "0s")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		var preparing atomic.Int32
+		loaded, failures := LoadPlugins(ctx, root, LoadOptions{
+			Version: "0.2.9",
+			Guest: func(_ context.Context, m Manifest, _ string) (*exec.Cmd, error) {
+				i := preparing.Add(1) - 1
+				if i+1 == maxGuestConcurrentStarts {
+					cancel() // All slots are busy and one plugin is still queued.
+				}
+				<-ctx.Done()
+				commands[i] = exec.Command(executable, m.ServerCommand()[1:]...)
+				return commands[i], nil
+			},
+		})
+		if len(loaded) != 0 || len(failures) != len(commands) {
+			t.Fatalf("loaded=%d failures=%v", len(loaded), failures)
+		}
+		if preparing.Load() != maxGuestConcurrentStarts {
+			t.Errorf("prepared %d plugins, want only the %d in flight", preparing.Load(), maxGuestConcurrentStarts)
+		}
+		for i, cmd := range commands {
+			if cmd != nil && cmd.Process != nil {
+				t.Errorf("started process %d after cancellation", cmd.Process.Pid)
+			}
+			if !errors.Is(failures[i], context.Canceled) {
+				t.Errorf("unexpected failure: %v", failures[i])
+			}
+		}
+	})
+
 	t.Run("concurrency caps", func(t *testing.T) {
 		root := t.TempDir()
 		for i := 0; i < 6; i++ {

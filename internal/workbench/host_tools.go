@@ -550,14 +550,16 @@ func (s *Server) startEnvironmentPluginsAsync(tools *hostTools, pages *hostTools
 				if err != nil {
 					diagnostics.Log("warn", "host-tools", fmt.Sprintf("plugin error=%v", err))
 					logAndRecordPluginConnect(startup, name, plugin.Manifest.Kind, pluginElapsed, err)
+					_, waiting := errors.AsType[*hostbridge.MissingProjectDirError](err)
 					s.mu.Lock()
-					delete(tools.loading, name)
 					recordFailureLocked(tools, err)
-					if errors.As(err, new(*hostbridge.MissingProjectDirError)) {
-						tools.plugins = append(tools.plugins, plugin)
+					if !waiting {
+						delete(tools.loading, name)
+						s.mu.Unlock()
+						return
 					}
 					s.mu.Unlock()
-					return
+					// Register the empty plugin once. Restart fills it when a project opens.
 				}
 				kind, clash := "", ""
 				reservedTools := hostbridge.CommandTools(true, true)
@@ -612,7 +614,9 @@ func (s *Server) startEnvironmentPluginsAsync(tools *hostTools, pages *hostTools
 					s.mu.Unlock()
 					return
 				}
-				logAndRecordPluginConnect(startup, name, plugin.Manifest.Kind, pluginElapsed, nil)
+				if err == nil {
+					logAndRecordPluginConnect(startup, name, plugin.Manifest.Kind, pluginElapsed, nil)
+				}
 				if tools.bridge != nil {
 					s.mu.Lock()
 					delete(tools.loading, name)
@@ -1050,6 +1054,8 @@ func (s *Server) restartProjectPlugins() <-chan struct{} {
 				plugin.Close()
 				return
 			}
+			// A project change can claim or release names shared by the client.
+			s.reattachClientPluginBridge(tools.bridge)
 			s.recordProjectPluginProblem(tools, plugin.Manifest.Name, err)
 		}
 	}()

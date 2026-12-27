@@ -98,16 +98,17 @@ func Start(token string, plugins ...Plugin) (*Bridge, error) {
 				Prompts: &mcp.PromptCapabilities{ListChanged: true},
 			},
 		})
-		b.baseMu.RLock()
-		base := append([]Plugin(nil), b.base...)
-		b.baseMu.RUnlock()
-		for _, plugin := range base {
-			plugin.Register(server)
-		}
 		b.ephemeralMu.RLock()
 		ephemeral := append([]Plugin(nil), b.ephemeral...)
 		b.ephemeralMu.RUnlock()
 		for _, plugin := range ephemeral {
+			plugin.Register(server)
+		}
+		// MCP replaces duplicate names. Base plugins win even during a client refresh.
+		b.baseMu.RLock()
+		base := append([]Plugin(nil), b.base...)
+		b.baseMu.RUnlock()
+		for _, plugin := range base {
 			plugin.Register(server)
 		}
 		return server

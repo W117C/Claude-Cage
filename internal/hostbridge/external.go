@@ -333,6 +333,10 @@ func (e *External) open(ctx context.Context, projectDir string) (*mcp.ClientSess
 	if len(command) == 0 {
 		return nil, nil, nil, fmt.Errorf("plugin %s has no MCP server", e.Manifest.Name)
 	}
+	// A queued plugin may have waited for a startup slot past cancellation.
+	if err := ctx.Err(); err != nil {
+		return nil, nil, nil, fmt.Errorf("plugin %s: %w", e.Manifest.Name, err)
+	}
 	var cmd *exec.Cmd
 	bareProgram := ""
 	if e.Spawn != nil {
@@ -393,6 +397,10 @@ func (e *External) open(ctx context.Context, projectDir string) (*mcp.ClientSess
 		cmd.Dir = e.Dir
 		cmd.Env = env
 		hideWindow(cmd)
+	}
+	// Preparation can block. The command outlives setup, so it isn't tied to ctx.
+	if err := ctx.Err(); err != nil {
+		return nil, nil, nil, fmt.Errorf("plugin %s: %w", e.Manifest.Name, err)
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "computer", Version: "1"}, nil)
 	connect, cancel := context.WithTimeout(ctx, 20*time.Second)

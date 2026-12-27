@@ -579,4 +579,19 @@ func TestBridgeTryAddBaseDynamicAndConflict(t *testing.T) {
 	if !strings.Contains(string(raw), `"owner":"base"`) {
 		t.Fatalf("base_tool was overwritten: %s", raw)
 	}
+
+	// A client snapshot can still contain names claimed by a plugin that just started.
+	bridge.SetEphemeral(fakeNamedPlugin{tools: dyn.tools, prompts: dyn.prompts, label: "client"})
+	res, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "dyn_tool", Arguments: map[string]any{}})
+	if err != nil || res.IsError {
+		t.Fatalf("dyn_tool call failed: %v %+v", err, res)
+	}
+	raw, _ = json.Marshal(res.StructuredContent)
+	if !strings.Contains(string(raw), `"owner":"dyn"`) {
+		t.Errorf("dynamic tool was overwritten: %s", raw)
+	}
+	prompt, err := session.GetPrompt(ctx, &mcp.GetPromptParams{Name: "dyn_prompt"})
+	if err != nil || len(prompt.Messages) != 1 || prompt.Messages[0].Content.(*mcp.TextContent).Text != "dyn" {
+		t.Fatalf("dynamic prompt was overwritten: %v %+v", err, prompt)
+	}
 }

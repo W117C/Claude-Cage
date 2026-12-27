@@ -247,30 +247,116 @@ for line in sys.stdin:
 	}
 }
 
-func TestEnvironmentPluginsCancelCleanlyWhileConnecting(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the plugin program is a shell script")
+func writeTestBinaryPlugin(t *testing.T, s *Server, name string, args ...string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
+	manifest := hostbridge.Manifest{
+		Name: name, Version: "1", Description: "Test plugin.", Permissions: []string{},
+		Command: append([]string{exe}, args...),
+	}
+	if err := writePrivate(filepath.Join(s.hostPluginDir(), manifest.Name, hostbridge.ManifestFile), manifest); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEnvironmentPluginWaitingForProjectReachesBridge(t *testing.T) {
+	t.Setenv("TEST_PLUGIN_SERVE", "scoped")
 	s := testServer(t)
 	s.preferences.HostTools = true
-	s.ready = true
-	writeRawPlugin(t, s.hostPluginDir(), "slow-cancel", "#!/bin/sh\nsleep 5\nexit 0\n")
-
-	pages := &hostTools{ctx: t.Context(), cancel: func() {}, done: make(chan struct{}), loadDone: make(chan struct{})}
-	close(pages.done)
-	close(pages.loadDone)
-	s.hostPages = pages
-
-	tools, _, candidates := s.prepareEnvironmentPlugins(false, pages)
-	close(tools.done)
-	s.mu.Lock()
+	writeTestBinaryPlugin(t, s, "scoped", hostbridge.ProjectDirPlaceholder)
+	bridge, err := hostbridge.Start(s.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := &hostTools{}
+	tools, approvals, candidates := s.prepareEnvironmentPlugins(true, pages)
+	approvals.UIAsk = nil
+	approvals.Ask = func(context.Context, string, string) (desktop.Scope, bool) { return desktop.Once, true }
+	tools.bridge = bridge
 	s.hostTools = tools
-	s.mu.Unlock()
+	close(tools.done)
+	s.startEnvironmentPluginsAsync(tools, pages, candidates)
+	defer tools.close()
+	<-tools.loadDone
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	session := connectMCP(ctx, t, bridge.Addr(), s.token)
+	defer session.Close()
+	if list, err := session.ListTools(ctx, nil); err != nil || len(list.Tools) != 0 {
+		t.Fatalf("waiting plugin exposed tools: %v %v", list, err)
+	}
+
+	// A connected client's tool of the same name is available only while the project is absent.
+	s.clientBridge.attach(&serverBridgeConn{plugins: []desktopclient.BridgePluginSpec{{
+		Name: "client", Tools: []*mcp.Tool{{Name: "scoped_where", Description: "Client tool."}},
+	}}})
+	s.reattachClientPluginBridge(bridge)
+	first, second := t.TempDir(), t.TempDir()
+	s.projectShares = map[string]*projectShare{first: {}, second: {}}
+	for _, dir := range []string{"", first, second, "", first} {
+		if dir != s.preferences.Workspace {
+			s.mu.Lock()
+			s.preferences.Workspace = dir
+			s.mu.Unlock()
+			<-s.restartProjectPlugins()
+		}
+		view := s.hostToolsView()
+		list, err := session.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Tools) != 1 || list.Tools[0].Name != "scoped_where" || len(view.ClientBridge) != 1 {
+			t.Fatalf("project %q: tools=%v client=%+v", dir, list.Tools, view.ClientBridge)
+		}
+		clientOwnsTool := list.Tools[0].Description == "Client tool."
+		if clientOwnsTool != (dir == "") || clientOwnsTool != (len(view.ClientBridge[0].Tools) == 1) {
+			t.Fatalf("project %q: tool=%+v client=%+v", dir, list.Tools[0], view.ClientBridge)
+		}
+		if dir == "" {
+			if len(view.Problems) != 1 || !strings.Contains(view.Problems[0], hostPluginNeedsProject) || bridge.BasePromptNames()["scoped"] {
+				t.Fatalf("no project: problems=%v tool=%+v", view.Problems, list.Tools[0])
+			}
+			continue
+		}
+		if len(view.Problems) != 0 || !bridge.BasePromptNames()["scoped"] {
+			t.Fatalf("project %q: problems=%v tool=%+v", dir, view.Problems, list.Tools[0])
+		}
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "scoped_where", Arguments: map[string]any{"slow": false}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := json.Marshal(result.StructuredContent)
+		var out struct{ Text string }
+		if result.IsError || json.Unmarshal(data, &out) != nil || !strings.HasPrefix(out.Text, dir+"|") {
+			t.Fatalf("expected project %q, got %+v", dir, result)
+		}
+	}
+}
+
+func TestEnvironmentPluginsCancelCleanlyWhileConnecting(t *testing.T) {
+	s := testServer(t)
+	// This portable test peer marks startup and blocks before answering the handshake.
+	t.Setenv("TEST_GUEST_SESSION_PEER", "1")
+	writeTestBinaryPlugin(t, s, "slow-cancel", "-test.run=^TestGuestSessionStartupPeer$", "-test.timeout=30s")
+
+	pages := &hostTools{}
+	tools, _, candidates := s.prepareEnvironmentPlugins(true, pages)
+	if len(candidates) != 1 {
+		tools.cancel()
+		t.Fatalf("expected one slow plugin, got %d", len(candidates))
+	}
+	close(tools.done)
+	s.hostTools = tools
 	s.startEnvironmentPluginsAsync(tools, pages, candidates)
 
-	time.Sleep(100 * time.Millisecond)
+	t.Cleanup(s.closeEnvironmentTools)
+	waitPeerFile(t, candidates[0].Dir, "started")
 	closing := time.Now()
-	tools.close()
+	s.closeEnvironmentTools()
 	if elapsed := time.Since(closing); elapsed > 3*time.Second {
 		t.Fatalf("tools.close() took %v while canceling slow plugin", elapsed)
 	}
