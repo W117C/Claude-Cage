@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -22,6 +23,9 @@ type Updater struct {
 // original meaning, including release absence and update-source rate limits.
 func (u Updater) updateClient(configPath string) *http.Client {
 	tr := &updateTransport{host: hostproxy.NewTransport(), hostTimeout: 12 * time.Second}
+	if configPath != "" {
+		tr.profile = filepath.Dir(configPath)
+	}
 	if u.OpenManaged != nil {
 		tr.openManaged = func(ctx context.Context) (*http.Client, error) {
 			transport, err := u.OpenManaged(ctx, configPath)
@@ -46,6 +50,7 @@ func updateHTTPClient(transport http.RoundTripper) *http.Client {
 }
 
 type updateTransport struct {
+	profile     string
 	host        http.RoundTripper
 	hostTimeout time.Duration
 	openManaged func(context.Context) (*http.Client, error)

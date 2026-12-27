@@ -7,11 +7,60 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestGitHubCooldownSurvivesNewClients(t *testing.T) {
+	dir := t.TempDir()
+	client := func(profile string, transport roundTrip) *http.Client {
+		c := Updater{}.updateClient(filepath.Join(profile, "config.json"))
+		c.Transport.(*updateTransport).host = transport
+		return c
+	}
+	reset := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+	limited := client(dir, func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 403, Header: http.Header{
+			"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {strconv.FormatInt(reset.Unix(), 10)},
+		}, Body: http.NoBody}, nil
+	})
+	if _, err := request(t.Context(), limited, releasesURL); err == nil {
+		t.Fatal("missing rate limit")
+	}
+	calls := 0
+	ok := func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+	}
+	rememberGitHubRetry(dir, updateSourceError(&http.Response{StatusCode: 429}, time.Now()))
+	for _, raw := range []string{releasesURL, repositoryAPI + "/commits/main"} {
+		_, err := request(t.Context(), client(dir, ok), raw)
+		var retry *retryError
+		if !errors.As(err, &retry) || retry.status != 0 || !retry.at.Equal(reset) || calls != 0 {
+			t.Fatalf("reopened update check: calls=%d err=%v", calls, err)
+		}
+	}
+	check := func(profile string) {
+		t.Helper()
+		before := calls
+		resp, err := request(t.Context(), client(profile, ok), releasesURL)
+		if err != nil || calls != before+1 {
+			t.Fatalf("expected a fresh request: calls=%d err=%v", calls, err)
+		}
+		resp.Body.Close()
+	}
+	check(t.TempDir())
+	for _, value := range []string{"broken", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)} {
+		if err := os.WriteFile(filepath.Join(dir, retryFile), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		check(dir)
+	}
+}
 
 func TestUpdateSourceRetryInstructions(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)

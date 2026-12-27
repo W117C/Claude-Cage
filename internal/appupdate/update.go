@@ -105,8 +105,16 @@ func (u Updater) Run(configPath string, args []string, output io.Writer) int {
 			emit()
 			return 0
 		}
-		_ = diagnostics.New(filepath.Dir(configPath)).Record("warn", "app-update", fmt.Sprintf("%v; cause=%v", err, errors.Unwrap(err)))
 		state.fail(err)
+		log := diagnostics.New(filepath.Dir(configPath))
+		var retry *retryError
+		if errors.As(err, &retry) {
+			if retry.status != 0 {
+				_ = log.Record("warn", "app-update", fmt.Sprintf("HTTP %d retry_at=%s", retry.status, state.RetryAt))
+			}
+		} else {
+			_ = log.Record("warn", "app-update", fmt.Sprintf("%v; cause=%v", err, errors.Unwrap(err)))
+		}
 		emit()
 		return 1
 	}
@@ -232,8 +240,15 @@ func requestFrom(ctx context.Context, client *http.Client, raw string, offset in
 		return nil, errors.New("更新请求无效")
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
+	var profile string
 	if u.Hostname() == "api.github.com" {
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		if tr, ok := client.Transport.(*updateTransport); ok {
+			profile = tr.profile
+			if at := githubRetryAt(profile); at.After(time.Now()) {
+				return nil, &retryError{at: at}
+			}
+		}
 	}
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
@@ -258,7 +273,9 @@ func requestFrom(ctx context.Context, client *http.Client, raw string, offset in
 			}
 			return nil, errors.New("更新源找不到请求的版本或安装包（HTTP 404）。请稍后检查更新；需要手动安装时，请核对 Cage 发布页面中的对应平台文件。")
 		case 403, 429:
-			return nil, updateSourceError(resp, time.Now())
+			err := updateSourceError(resp, time.Now())
+			rememberGitHubRetry(profile, err)
+			return nil, err
 		default:
 			err := fmt.Errorf("更新源返回 HTTP %d，请稍后重试", resp.StatusCode)
 			if resp.StatusCode >= 500 {
