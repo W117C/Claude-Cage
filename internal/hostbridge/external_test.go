@@ -18,20 +18,25 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The test binary doubles as a plugin program: with TEST_PLUGIN set it
-// serves MCP on its standard input and output instead of running tests.
+// The test binary doubles as a plugin serving MCP on standard input and output.
 func TestMain(m *testing.M) {
+	if len(os.Args) >= 4 && os.Args[1] == "--delayed-plugin" {
+		delay, err := time.ParseDuration(os.Args[3])
+		if err != nil {
+			panic(err)
+		}
+		time.Sleep(delay)
+		servePlugin("plain", os.Args[2])
+		return
+	}
 	if kind := os.Getenv("TEST_PLUGIN"); kind != "" {
-		servePlugin(kind)
+		servePlugin(kind, "repeat_text")
 		return
 	}
 	os.Exit(m.Run())
 }
 
-func servePlugin(kind string) {
-	if delay, err := time.ParseDuration(os.Getenv("TEST_PLUGIN_DELAY")); err == nil {
-		time.Sleep(delay)
-	}
+func servePlugin(kind, name string) {
 	server := mcp.NewServer(&mcp.Implementation{Name: "p", Version: "1"}, nil)
 	type input struct {
 		Text string `json:"text"`
@@ -39,10 +44,7 @@ func servePlugin(kind string) {
 	type output struct {
 		Text string `json:"text"`
 	}
-	tool := &mcp.Tool{Name: "repeat_text", Description: "Repeat the given text."}
-	if custom := os.Getenv("TEST_PLUGIN_TOOL"); custom != "" {
-		tool.Name = custom
-	}
+	tool := &mcp.Tool{Name: name, Description: "Repeat the given text."}
 	switch kind {
 	case "worded":
 		tool.Description = "Repeat text from inside the VM."
@@ -725,8 +727,9 @@ func TestPluginPromptsAreForwardedAndFallbackGenerated(t *testing.T) {
 }
 
 func TestLoadPluginsParallelPreservesOrderConflictsAndCaps(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the plugin program is a shell script")
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
 	writeCustom := func(t *testing.T, root, name, manifestKind, tool, delay string, args ...string) {
 		t.Helper()
@@ -734,11 +737,8 @@ func TestLoadPluginsParallelPreservesOrderConflictsAndCaps(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		script := fmt.Sprintf("#!/bin/sh\nTEST_PLUGIN=plain TEST_PLUGIN_TOOL=%s TEST_PLUGIN_DELAY=%s exec %s \"$@\"\n", tool, delay, os.Args[0])
-		if err := os.WriteFile(filepath.Join(dir, "run.sh"), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		cmd := append([]string{"run.sh"}, args...)
+		// First execution of a freshly written shell script can dominate the timing on macOS.
+		cmd := append([]string{executable, "--delayed-plugin", tool, delay}, args...)
 		m := Manifest{Name: name, Version: "1.0.0", Description: "d", Kind: manifestKind, Permissions: []string{}}
 		if manifestKind == KindGuest {
 			m.Engines = &Engines{Cage: ">=0.1.0"}
@@ -825,6 +825,9 @@ func TestLoadPluginsParallelPreservesOrderConflictsAndCaps(t *testing.T) {
 		}()
 		if len(failures) != 0 || len(loaded) != 4 {
 			t.Fatalf("loaded=%d failures=%v", len(loaded), failures)
+		}
+		if elapsed < 300*time.Millisecond {
+			t.Fatalf("plugins returned before their startup delay: %v", elapsed)
 		}
 		if elapsed >= 750*time.Millisecond {
 			t.Fatalf("expected 4x300ms plugins to load in parallel (<750ms), took %v", elapsed)
